@@ -1,0 +1,10 @@
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+.env*
+.claude/
+CLAUDE.md
+AGENTS.md
+.pnpm-store/

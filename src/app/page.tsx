@@ -1,0 +1,206 @@
+'use client';
+
+import { AdjustmentsHorizontalIcon } from '@heroicons/react/24/outline';
+import { Banner } from '@astryxdesign/core/Banner';
+import type { ISODateString } from '@astryxdesign/core/Calendar';
+import { DateInput } from '@astryxdesign/core/DateInput';
+import { FileInput } from '@astryxdesign/core/FileInput';
+import { FormLayout } from '@astryxdesign/core/FormLayout';
+import { Grid } from '@astryxdesign/core/Grid';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Heading } from '@astryxdesign/core/Heading';
+import { useEntryAnimation } from '@astryxdesign/core/hooks';
+import { Icon } from '@astryxdesign/core/Icon';
+import { Popover } from '@astryxdesign/core/Popover';
+import { Selector } from '@astryxdesign/core/Selector';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/VStack';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from 'react';
+import { ActionButton } from '@/components/ActionButton';
+import { FloatingField } from '@/components/FloatingField';
+import { Header } from '@/components/Header';
+import { PresetsDialog } from '@/components/PresetsDialog';
+import { StripEditor } from '@/components/StripEditor';
+import { readPresets } from '@/lib/db';
+import { downloadBlob, loadImage } from '@/lib/download';
+import { preventFileNavigation } from '@/lib/drag';
+import { loadFrameFonts } from '@/lib/font';
+import { drawFrame } from '@/lib/frame';
+import { calculateLayout, type FrameLayout } from '@/lib/layout';
+import { loadLogo } from '@/lib/logo';
+import type { PresetData } from '@/lib/models';
+import { deriveSlots, type FrameSlots, type LogoOverride, type SlotOverrides, type TextSlot } from '@/lib/slots';
+
+const emptyPresets: PresetData = { cameras: [], films: [], logos: [] };
+function localToday(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+function subscribeToday() { return () => {}; }
+function serverToday() { return ''; }
+
+interface PreviewProps {
+  image: HTMLImageElement;
+  slots: FrameSlots;
+  logo: HTMLImageElement | null;
+  overrides: SlotOverrides;
+  hasCameraLogo: boolean;
+  hasFilmLogo: boolean;
+  onText: (slot: TextSlot, value: string) => void;
+  onLogo: (value: LogoOverride | undefined) => void;
+  onReset: (slot: TextSlot | 'logo') => void;
+  onError: (message: string) => void;
+}
+function FramePreview({ image, slots, logo, overrides, hasCameraLogo, hasFilmLogo, onText, onLogo, onReset, onError }: PreviewProps) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [layout, setLayout] = useState<FrameLayout | null>(null);
+  const entryStyle = useEntryAnimation('fadeIn');
+  useEffect(() => {
+    let cancelled = false;
+    async function render() {
+      await loadFrameFonts(slots);
+      if (cancelled || !canvas.current) return;
+      const target = canvas.current;
+      const dimensions = calculateLayout(image.naturalWidth, image.naturalHeight);
+      const scale = Math.min(1, 1400 / dimensions.width, 1400 / dimensions.height);
+      target.width = Math.max(1, Math.round(dimensions.width * scale));
+      target.height = Math.max(1, Math.round(dimensions.height * scale));
+      const context = target.getContext('2d');
+      if (!context) throw new Error('미리보기를 그릴 수 없습니다.');
+      setLayout(drawFrame(context, image, slots, logo, scale));
+    }
+    render().catch(() => { if (!cancelled) onError('미리보기를 그릴 수 없습니다. 글꼴과 이미지를 확인해 주세요.'); });
+    return () => { cancelled = true; };
+  }, [image, slots, logo, onError]);
+  const dimensions = calculateLayout(image.naturalWidth, image.naturalHeight);
+  return <VStack className="frame-preview" xstyle={layout ? entryStyle ?? undefined : undefined} style={{ width: `min(100%, ${700 * dimensions.width / dimensions.height}px)`, visibility: layout ? 'visible' : 'hidden' }}>
+    <canvas className="frame-canvas" ref={canvas} role="img" aria-label="사진과 캡션 띠 미리보기" />
+    {layout && <StripEditor layout={layout} slots={slots} overrides={overrides} hasCameraLogo={hasCameraLogo} hasFilmLogo={hasFilmLogo} onText={onText} onLogo={onLogo} onReset={onReset} />}
+  </VStack>;
+}
+
+export default function Home() {
+  const [presets, setPresets] = useState<PresetData>(emptyPresets);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [cameraId, setCameraId] = useState('none');
+  const [filmId, setFilmId] = useState('none');
+  const today = useSyncExternalStore(subscribeToday, localToday, serverToday);
+  const [selectedDate, setDate] = useState<string | null>(null);
+  const date = selectedDate ?? today;
+  const [iso, setIso] = useState('');
+  const [aperture, setAperture] = useState('');
+  const [shutter, setShutter] = useState('');
+  const [photographer, setPhotographer] = useState('thewronghand');
+  const [overrides, setOverrides] = useState<SlotOverrides>({});
+  const [photo, setPhoto] = useState<{ image: HTMLImageElement; name: string } | null>(null);
+  const [loadedLogo, setLoadedLogo] = useState<{ id: string; image: HTMLImageElement } | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [message, setMessage] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
+  const camera = presets.cameras.find((item) => item.id === cameraId);
+  const film = presets.films.find((item) => item.id === filmId);
+  const slots = useMemo(() => deriveSlots({ date, iso, aperture, shutter, photographer, camera, film }, overrides), [date, iso, aperture, shutter, photographer, camera, film, overrides]);
+  const logoId = slots.logo.kind === 'image' ? slots.logo.logoId : undefined;
+  const activeLogo = loadedLogo && loadedLogo.id === logoId ? loadedLogo : null;
+
+  useEffect(() => {
+    let cancelled = false;
+    readPresets().then((data) => { if (!cancelled) setPresets(data); }).catch(() => { if (!cancelled) setMessage('브라우저 저장소를 열 수 없습니다.'); });
+    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    const logo = presets.logos.find((item) => item.id === logoId);
+    if (logo) loadLogo(logo.blob).then((image) => { if (!cancelled) setLoadedLogo({ id: logo.id, image }); }).catch(() => { if (!cancelled) setMessage('저장된 로고 이미지를 읽을 수 없습니다.'); });
+    return () => { cancelled = true; };
+  }, [logoId, presets.logos]);
+  useEffect(() => {
+    window.addEventListener('dragover', preventFileNavigation);
+    window.addEventListener('drop', preventFileNavigation);
+    return () => { window.removeEventListener('dragover', preventFileNavigation); window.removeEventListener('drop', preventFileNavigation); };
+  }, []);
+
+  function updatePresets(data: PresetData) {
+    setPresets(data);
+    setCameraId((id) => id === 'none' || data.cameras.some((item) => item.id === id) ? id : 'none');
+    setFilmId((id) => id === 'none' || data.films.some((item) => item.id === id) ? id : 'none');
+  }
+  async function choosePhoto(file: File | undefined) {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png'].includes(file.type)) { setMessage('JPG 또는 PNG 사진을 선택해 주세요.'); return; }
+    try {
+      const image = await loadImage(file);
+      if (!image.naturalWidth || !image.naturalHeight) throw new Error('empty image');
+      setPhoto({ image, name: file.name }); setMessage('');
+    } catch { setMessage('사진을 읽을 수 없습니다. 다른 파일을 선택해 주세요.'); }
+  }
+  function onDrop(event: DragEvent<HTMLElement>) {
+    event.preventDefault(); setDragging(false); void choosePhoto(event.dataTransfer.files[0]);
+  }
+  function chooseFilm(id: string) {
+    setFilmId(id);
+    const selected = presets.films.find((item) => item.id === id);
+    if (selected) setIso(String(selected.iso));
+  }
+  function resetSlot(key: TextSlot | 'logo') {
+    setOverrides((previous) => { const next = { ...previous }; delete next[key]; return next; });
+  }
+  function setLogo(logo: LogoOverride | undefined) {
+    setOverrides((previous) => { const next = { ...previous }; if (logo) next.logo = logo; else delete next.logo; return next; });
+  }
+  async function exportImage(format: 'jpeg' | 'png') {
+    if (!photo || busy) return;
+    setBusy(true); setMessage('');
+    try {
+      await loadFrameFonts(slots);
+      const layout = calculateLayout(photo.image.naturalWidth, photo.image.naturalHeight);
+      const canvas = document.createElement('canvas');
+      canvas.width = layout.width; canvas.height = layout.height;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('canvas');
+      const stored = presets.logos.find((item) => item.id === logoId);
+      if (logoId && !stored) throw new Error('logo');
+      const exportLogo = stored ? await loadLogo(stored.blob) : null;
+      drawFrame(context, photo.image, slots, exportLogo, 1, format === 'jpeg');
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, `image/${format}`, 0.95));
+      if (!blob) throw new Error('blob');
+      downloadBlob(blob, `${photo.name.replace(/\.[^.]+$/, '') || 'photo'}-filmstrip.${format === 'jpeg' ? 'jpg' : 'png'}`);
+      canvas.width = 1; canvas.height = 1;
+    } catch { setMessage('이미지를 내보내지 못했습니다. 이미지 크기와 로고를 확인해 주세요.'); }
+    finally { setBusy(false); }
+  }
+
+  return <VStack className="app-shell">
+    <Header />
+    <VStack as="main" className="workspace">
+      <Heading level={1} className="visually-hidden">편집기</Heading>
+      <VStack role="status" aria-live="polite">{message && <Banner status="error" title={message} container="section" />}</VStack>
+      <FileInput label="사진 선택" isLabelHidden ref={fileInput} value={null} accept="image/jpeg,image/png" onChange={(files) => { void choosePhoto(Array.isArray(files) ? files[0] : files ?? undefined); }} containerClassName="file-picker-control" />
+      <Grid className="editor-grid">
+        <VStack as="section" className="preview-column" aria-label="미리보기">
+          <HStack className={`preview-stage ${dragging ? 'is-dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={onDrop}>
+            {photo ? <FramePreview key={photo.image.src} image={photo.image} slots={slots} logo={activeLogo?.image ?? null} overrides={overrides} hasCameraLogo={Boolean(camera?.logoId)} hasFilmLogo={Boolean(film?.logoId)} onText={(key, value) => setOverrides((previous) => ({ ...previous, [key]: value }))} onLogo={setLogo} onReset={resetSlot} onError={setMessage} /> : <HStack className="empty-state"><HStack className="empty-art" aria-hidden="true" /><VStack className="empty-copy" hAlign="start"><ActionButton label="사진 선택" variant="primary" size="lg" onClick={() => fileInput.current?.click()} /></VStack></HStack>}
+          </HStack>
+          <HStack className="photo-meta"><Text type="supporting">{photo ? photo.name : ''}</Text><Text type="supporting">{photo ? `${photo.image.naturalWidth.toLocaleString()} × ${photo.image.naturalHeight.toLocaleString()} px` : ''}</Text></HStack>
+          {photo && <HStack className="preview-actions"><ActionButton label="다른 사진 선택" onClick={() => fileInput.current?.click()} /></HStack>}
+        </VStack>
+        <VStack as="aside" className="editor-panel" aria-label="촬영 정보">
+          <HStack className="preset-open"><ActionButton label="프리셋" icon={<Icon icon={AdjustmentsHorizontalIcon} />} onClick={() => setPresetsOpen(true)} /></HStack>
+          <FormLayout className="form-stack">
+            <FloatingField hasValue={Boolean(date)} isDate><DateInput size="lg" label="촬영 날짜" value={(date || undefined) as ISODateString | undefined} onChange={(value) => setDate(value ?? '')} hasClear /></FloatingField>
+            <FloatingField hasValue={cameraId !== 'none'}><Selector size="lg" label="카메라" value={cameraId} onChange={setCameraId} options={[{ value: 'none', label: '선택 안 함' }, ...presets.cameras.map((item) => ({ value: item.id, label: `${item.brand} ${item.model}` }))]} /></FloatingField>
+            <FloatingField hasValue={filmId !== 'none'}><Selector size="lg" label="필름" value={filmId} onChange={chooseFilm} options={[{ value: 'none', label: '선택 안 함' }, ...presets.films.map((item) => ({ value: item.id, label: `${item.brand} ${item.name} · ISO ${item.iso}` }))]} /></FloatingField>
+            <FloatingField hasValue={Boolean(iso)}><TextInput size="lg" label="ISO" value={iso} onChange={setIso} inputMode="numeric" placeholder="예: 100" /></FloatingField>
+            <Grid className="form-row"><FloatingField hasValue={Boolean(aperture)}><TextInput size="lg" label="조리개" value={aperture} onChange={setAperture} placeholder="예: F5.6" /></FloatingField><FloatingField hasValue={Boolean(shutter)}><TextInput size="lg" label="셔터" value={shutter} onChange={setShutter} placeholder="예: 1/500" /></FloatingField></Grid>
+            <FloatingField hasValue={Boolean(photographer)}><TextInput size="lg" label="촬영자 이름" value={photographer} onChange={setPhotographer} /></FloatingField>
+          </FormLayout>
+          <HStack className="export-bar"><Popover label="저장 형식" placement="above" alignment="end" isEnabled={Boolean(photo) && !busy} isOpen={exportOpen} onOpenChange={setExportOpen} content={<VStack className="export-formats">{(['jpeg', 'png'] as const).map((format) => <ActionButton key={format} label={format === 'jpeg' ? 'JPG로 저장' : 'PNG로 저장'} variant="ghost" size="lg" onClick={() => { setExportOpen(false); void exportImage(format); }} />)}</VStack>}><ActionButton label={busy ? '저장 중...' : '이미지 저장'} variant="primary" size="lg" isDisabled={!photo || busy} /></Popover></HStack>
+        </VStack>
+      </Grid>
+    </VStack>
+    <PresetsDialog isOpen={presetsOpen} onOpenChange={setPresetsOpen} data={presets} onDataChange={updatePresets} />
+  </VStack>;
+}

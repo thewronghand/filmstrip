@@ -1,0 +1,205 @@
+'use client';
+
+import { ArrowDownTrayIcon, ArrowUpTrayIcon, PencilSquareIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { Banner } from '@astryxdesign/core/Banner';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
+import { FileInput } from '@astryxdesign/core/FileInput';
+import { Grid } from '@astryxdesign/core/Grid';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
+import { Popover } from '@astryxdesign/core/Popover';
+import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
+import { Text } from '@astryxdesign/core/Text';
+import { useToast } from '@astryxdesign/core/Toast';
+import { VStack } from '@astryxdesign/core/VStack';
+import { useRef, useState, type FormEvent } from 'react';
+import { ActionButton } from '@/components/ActionButton';
+import { LogoThumbnail } from '@/components/LogoThumbnail';
+import { PresetForm, type PresetDraft, type PresetKind } from '@/components/PresetForm';
+import { parseBackup, serializeBackup } from '@/lib/backup';
+import { defaultLogoSearch, downloadLogo, searchLogos, type LogoCandidate } from '@/lib/commons';
+import { deletePreset, readPresets, replacePresets, savePreset } from '@/lib/db';
+import { downloadBlob } from '@/lib/download';
+import type { Camera, Film, PresetData, StoredLogo } from '@/lib/models';
+
+interface DeleteTarget { kind: PresetKind; id: string }
+interface Props { isOpen: boolean; onOpenChange: (open: boolean) => void; data: PresetData; onDataChange: (data: PresetData) => void }
+
+function newDraft(kind: PresetKind, preset?: Camera | Film): PresetDraft {
+  const brand = preset?.brand ?? '';
+  return {
+    key: `${kind}:${preset?.id ?? 'new'}`, kind, id: preset?.id, brand,
+    name: preset ? ('model' in preset ? preset.model : preset.name) : '',
+    lens: preset && 'lens' in preset ? preset.lens : '',
+    iso: preset && 'iso' in preset ? preset.iso : null,
+    logoId: preset?.logoId, searchTerm: defaultLogoSearch(brand), searchEdited: false, dirty: false,
+  };
+}
+function describeError(error: unknown): string {
+  if (error instanceof TypeError) return '네트워크 요청에 실패했습니다.';
+  return error instanceof Error ? error.message : '작업을 완료하지 못했습니다.';
+}
+
+export function PresetsDialog({ isOpen, onOpenChange, data, onDataChange }: Props) {
+  const [draft, setDraft] = useState<PresetDraft | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [candidates, setCandidates] = useState<LogoCandidate[]>([]);
+  const [appliedSearch, setAppliedSearch] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [formError, setFormError] = useState('');
+  const [working, setWorking] = useState(false);
+  const [restoreData, setRestoreData] = useState<PresetData | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const importInput = useRef<HTMLInputElement>(null);
+  const formSession = useRef(0);
+  const pendingInput = useRef<{ key: string; session: number } | null>(null);
+  const toast = useToast();
+  const dirty = drawerOpen && Boolean(draft?.dirty);
+  function hasUnsavedChanges() {
+    return Boolean(drawerOpen && draft && (draft.dirty || (pendingInput.current?.key === draft.key && pendingInput.current.session === formSession.current)));
+  }
+
+  // Keep the last form mounted while the drawer's exit animation completes.
+  function clearForm() { formSession.current += 1; pendingInput.current = null; setDrawerOpen(false); }
+  function inputEdited(key: string) {
+    const session = formSession.current;
+    pendingInput.current = { key, session };
+    // NumberInput commits its own pending text after the input event; let it finish first.
+    window.setTimeout(() => {
+      if (formSession.current !== session) return;
+      setDraft((current) => current?.key === key && !current.dirty ? { ...current, dirty: true } : current);
+    }, 0);
+  }
+  async function refresh() { onDataChange(await readPresets()); }
+  function changeOpen(open: boolean) {
+    if (working || (!open && drawerOpen)) return;
+    if (!open) { clearForm(); setRestoreData(null); setDeleteTarget(null); setError(''); }
+    onOpenChange(open);
+  }
+  function openForm(kind: PresetKind, preset?: Camera | Film) {
+    if (working || drawerOpen) return;
+    formSession.current += 1; pendingInput.current = null;
+    setDeleteTarget(null); setDraft(newDraft(kind, preset)); setCandidates([]); setAppliedSearch(null); setFormError(''); setDrawerOpen(true);
+  }
+  async function save(event: FormEvent<HTMLElement>) {
+    event.preventDefault();
+    if (!draft || working) return;
+    const brand = draft.brand.trim(); const name = draft.name.trim();
+    if (!brand || !name) { setFormError('브랜드와 이름을 입력해 주세요.'); return; }
+    setWorking(true); setFormError('');
+    try {
+      const id = draft.id ?? crypto.randomUUID();
+      if (draft.kind === 'camera') await savePreset('cameras', { id, brand, model: name, lens: draft.lens.trim(), logoId: draft.logoId }, draft.pendingLogo);
+      else {
+        const iso = draft.iso;
+        if (iso === null || !Number.isInteger(iso) || iso < 1 || iso > 1000000) throw new Error('ISO는 1 이상의 정수로 입력해 주세요.');
+        await savePreset('films', { id, brand, name, iso, logoId: draft.logoId }, draft.pendingLogo);
+      }
+      await refresh();
+      if (draft.pendingLogo) toast({ body: '로고를 저장했습니다.', uniqueID: 'logo-save' });
+      toast({ body: '프리셋을 저장했습니다.', uniqueID: 'preset-save' });
+      clearForm();
+    } catch (failure) { setFormError(describeError(failure)); }
+    finally { setWorking(false); }
+  }
+  async function search() {
+    if (!draft || working) return;
+    const term = draft.searchTerm;
+    setWorking(true); setCandidates([]); setAppliedSearch(null); setFormError('');
+    try { const results = await searchLogos(term); setCandidates(results); setAppliedSearch(term); }
+    catch (failure) { setFormError(`${describeError(failure)} 인터넷 연결을 확인해 주세요.`); }
+    finally { setWorking(false); }
+  }
+  async function selectLogo(candidate: LogoCandidate) {
+    if (working) return;
+    setWorking(true); setFormError('');
+    try {
+      const blob = await downloadLogo(candidate);
+      const logo: StoredLogo = { id: crypto.randomUUID(), blob, sourceUrl: candidate.sourceUrl, title: candidate.title };
+      setDraft((current) => current ? { ...current, logoId: logo.id, pendingLogo: logo, dirty: true } : current);
+    } catch (failure) { setFormError(`${describeError(failure)} 인터넷 연결을 확인해 주세요.`); }
+    finally { setWorking(false); }
+  }
+  async function removePreset(target: DeleteTarget) {
+    if (working || hasUnsavedChanges()) return;
+    setWorking(true); setError('');
+    try {
+      await deletePreset(target.kind === 'camera' ? 'cameras' : 'films', target.id);
+      await refresh(); setDeleteTarget(null);
+      toast({ body: '프리셋을 삭제했습니다.', uniqueID: 'preset-delete' });
+    } catch (failure) { setError(describeError(failure)); setDeleteTarget(null); }
+    finally { setWorking(false); }
+  }
+  async function backup() {
+    try {
+      const json = await serializeBackup(await readPresets());
+      downloadBlob(new Blob([json], { type: 'application/json' }), 'filmstrip-presets.json');
+      setError(''); toast({ body: '백업을 내보냈습니다.', uniqueID: 'backup-export' });
+    } catch (failure) { setError(describeError(failure)); }
+  }
+  async function requestRestore(file: File | undefined) {
+    if (!file || hasUnsavedChanges()) return;
+    try { clearForm(); setRestoreData(parseBackup(await file.text())); setError(''); }
+    catch (failure) { setError(`백업을 읽지 못했습니다. ${describeError(failure)}`); }
+  }
+  async function confirmRestore() {
+    if (!restoreData || working) return;
+    setWorking(true); setError('');
+    try {
+      await replacePresets(restoreData); await refresh(); setRestoreData(null);
+      toast({ body: '백업을 가져왔습니다.', uniqueID: 'backup-import' });
+    } catch (failure) { setError(describeError(failure)); setRestoreData(null); }
+    finally { setWorking(false); }
+  }
+  function formTrigger(kind: PresetKind, preset?: Camera | Film) {
+    const label = preset ? `수정: ${preset.brand} ${'model' in preset ? preset.model : preset.name}` : `${kind === 'camera' ? '카메라' : '필름'} 추가`;
+    return <IconButton label={label} tooltip={preset ? '수정' : label} variant="ghost" size={preset ? 'sm' : 'md'} isDisabled={working} icon={<Icon icon={preset ? PencilSquareIcon : PlusIcon} />} onClick={() => openForm(kind, preset)} />;
+  }
+  function deletePopover(kind: PresetKind, preset: Camera | Film) {
+    const target = { kind, id: preset.id };
+    const active = deleteTarget?.kind === kind && deleteTarget.id === preset.id;
+    const name = `${preset.brand} ${'model' in preset ? preset.model : preset.name}`;
+    return <Popover label="프리셋 삭제" width={260} alignment="end" isModal={false} isOpen={active} onOpenChange={(open) => { if (working || hasUnsavedChanges()) return; setDeleteTarget(open ? target : null); }} content={<VStack className="delete-confirmation" gap={3}><Text as="p">{name} 프리셋을 삭제할까요?</Text><HStack className="form-actions"><ActionButton label="취소" variant="ghost" isDisabled={working} onClick={() => setDeleteTarget(null)} /><ActionButton label="삭제" variant="primary" isDisabled={working} onClick={() => { void removePreset(target); }} /></HStack></VStack>}>
+      {(trigger) => <IconButton {...trigger} label={`삭제: ${name}`} tooltip="삭제" variant="ghost" size="sm" isDisabled={working || dirty} icon={<Icon icon={TrashIcon} />} />}
+    </Popover>;
+  }
+  const drawerTitle = draft ? `${draft.kind === 'camera' ? '카메라' : '필름'} ${draft.id ? '수정' : '추가'}` : '프리셋';
+  const selectedLogo = draft?.pendingLogo ?? data.logos.find((logo) => logo.id === draft?.logoId);
+  function changeDrawerOpen(open: boolean) { if (!open && !working) clearForm(); }
+
+  return <><Dialog className="preset-dialog" isOpen={isOpen} onOpenChange={changeOpen} width={920} maxHeight="90dvh" purpose="info">
+    <DialogHeader title="프리셋" onOpenChange={changeOpen} hasDivider={false} endContent={<HStack className="backup-actions"><ActionButton label="가져오기" size="sm" icon={<Icon icon={ArrowUpTrayIcon} />} isDisabled={working || drawerOpen || Boolean(restoreData)} onClick={() => importInput.current?.click()} /><ActionButton label="내보내기" size="sm" icon={<Icon icon={ArrowDownTrayIcon} />} isDisabled={working || drawerOpen || Boolean(restoreData)} onClick={() => { void backup(); }} /></HStack>} />
+    {isOpen && <VStack className="preset-modal-body">
+      <VStack role="status" aria-live="polite">{error && <Banner status="error" title={error} container="section" />}</VStack>
+      <FileInput label="백업 가져오기" isLabelHidden ref={importInput} value={null} accept="application/json,.json" onChange={(files) => { void requestRestore(Array.isArray(files) ? files[0] : files ?? undefined); }} containerClassName="file-picker-control" />
+      {restoreData ? <VStack className="confirmation" gap={4}>
+        <Heading level={3}>백업 복원</Heading>
+        <Text as="p">카메라 {restoreData.cameras.length}개와 필름 {restoreData.films.length}개로 기존 프리셋과 로고를 교체합니다.</Text>
+        <HStack className="form-actions"><ActionButton label="취소" isDisabled={working} onClick={() => setRestoreData(null)} /><ActionButton label="교체" variant="primary" isDisabled={working} onClick={() => { void confirmRestore(); }} /></HStack>
+      </VStack> : <>
+        <Grid className="preset-columns">
+          <VStack as="section" className="preset-list" aria-labelledby="camera-title">
+            <HStack className="section-heading"><Heading level={2} id="camera-title">카메라</Heading>{formTrigger('camera')}</HStack>
+            <ScrollableArea label="카메라 목록" className="preset-items-scroll"><VStack className="preset-items">{data.cameras.length ? data.cameras.map((camera) => <HStack as="article" key={camera.id} className="preset-item"><HStack className="preset-item-main"><LogoThumbnail logo={data.logos.find((logo) => logo.id === camera.logoId)} className="preset-logo" /><VStack className="preset-item-copy"><Text as="p" type="supporting">{camera.brand}</Text><Heading level={3}>{camera.model}</Heading><Text as="p" type="supporting">{camera.lens || '렌즈 정보 없음'}</Text></VStack></HStack><HStack className="item-actions">{formTrigger('camera', camera)}{deletePopover('camera', camera)}</HStack></HStack>) : <Text as="p" type="supporting" className="empty-list">등록된 카메라가 없습니다.</Text>}</VStack></ScrollableArea>
+          </VStack>
+          <VStack as="section" className="preset-list" aria-labelledby="film-title">
+            <HStack className="section-heading"><Heading level={2} id="film-title">필름</Heading>{formTrigger('film')}</HStack>
+            <ScrollableArea label="필름 목록" className="preset-items-scroll"><VStack className="preset-items">{data.films.length ? data.films.map((film) => <HStack as="article" key={film.id} className="preset-item"><HStack className="preset-item-main"><LogoThumbnail logo={data.logos.find((logo) => logo.id === film.logoId)} className="preset-logo" /><VStack className="preset-item-copy"><Text as="p" type="supporting">{film.brand}</Text><Heading level={3}>{film.name}</Heading><Text as="p" type="supporting">ISO {film.iso}</Text></VStack></HStack><HStack className="item-actions">{formTrigger('film', film)}{deletePopover('film', film)}</HStack></HStack>) : <Text as="p" type="supporting" className="empty-list">등록된 필름이 없습니다.</Text>}</VStack></ScrollableArea>
+          </VStack>
+        </Grid>
+      </>}
+    </VStack>}
+  </Dialog>
+    <Drawer className="preset-drawer" isOpen={drawerOpen} onOpenChange={changeDrawerOpen} label={drawerTitle} side="end" width={420} hasScrim purpose={dirty ? 'form' : 'info'}>
+      <Layout defaultHasDividers={false}
+        header={<DrawerHeader title={drawerTitle} onOpenChange={changeDrawerOpen} hasDivider={false} />}
+        content={<LayoutContent label="프리셋 입력">{draft && <PresetForm draft={draft} selectedLogo={selectedLogo} candidates={candidates} appliedSearch={appliedSearch} error={formError} working={working} onChange={setDraft} onInputEdited={inputEdited} onSearch={() => { void search(); }} onChooseLogo={(candidate) => { void selectLogo(candidate); }} onSave={(event) => { void save(event); }} />}</LayoutContent>}
+        footer={<LayoutFooter hasDivider={false}><HStack className="form-actions"><ActionButton label="취소" variant="ghost" isDisabled={working} onClick={clearForm} /><ActionButton label={working ? '저장 중...' : '프리셋 저장'} type="submit" form="preset-drawer-form" variant="primary" isDisabled={working} /></HStack></LayoutFooter>}
+      />
+    </Drawer>
+  </>;
+}

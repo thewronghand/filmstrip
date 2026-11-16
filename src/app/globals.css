@@ -1,0 +1,144 @@
+@import '@astryxdesign/core/reset.css';
+@import '@astryxdesign/core/astryx.css';
+@stylex;
+
+[data-astryx-theme='neutral'] {
+  --font-family-body: 'Pretendard Variable', sans-serif;
+  --font-family-heading: 'Pretendard Variable', sans-serif;
+  --color-background-body: #fcfcfc;
+  --radius-none: 0px;
+  --radius-inner: 0px;
+  --radius-element: 0px;
+  --radius-container: 0px;
+  --radius-page: 0px;
+  --radius-chat: 0px;
+  --radius-full: 0px;
+  --preset-drawer-overlay: color-mix(in srgb, var(--color-overlay) 50%, transparent);
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--color-border-emphasized) transparent; }
+*:hover { scrollbar-color: var(--color-text-secondary) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--color-border-emphasized); border-radius: 0; }
+*::-webkit-scrollbar-thumb:hover { background: var(--color-text-secondary); }
+/* WebKit 스크롤바 모양을 지원하는 브라우저에서는 둥근 기본 썸 대신 사각 썸을 쓴다. */
+@supports selector(::-webkit-scrollbar) {
+  *, *:hover { scrollbar-width: auto; scrollbar-color: auto; }
+}
+html, body { margin: 0; min-height: 100%; }
+body { background: var(--color-background-body); color: var(--color-text-primary); font-family: var(--font-family-body); }
+.app-shell { max-width: 1800px; min-height: 100vh; margin: 0 auto; }
+.site-header { display: flex; align-items: center; min-height: 78px; padding: 0 5.2%; }
+.wordmark { font-size: 27px; font-weight: 800; letter-spacing: -1px; text-decoration: none; }
+.workspace { padding: 30px 5.2% 60px; }
+.editor-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(300px, .86fr); gap: clamp(28px, 4.5vw, 76px); }
+.preview-stage { min-height: 400px; display: flex; align-items: center; justify-content: center; }
+.preview-stage.is-dragging { outline: 2px dashed var(--color-accent); outline-offset: 4px; }
+.frame-preview { position: relative; flex: 0 1 auto; max-width: 100%; }
+.frame-canvas { display: block; width: 100%; height: auto; }
+.slot-hit { position: absolute; display: block; min-width: 0; max-width: none; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.slot-hit:hover, .slot-hit:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.slot-popover-content { align-items: center; min-width: 0; }
+.slot-popover-content > .astryx-field { flex: 1; min-width: 0; }
+.slot-popover-content > .astryx-button { align-self: end; }
+.slot-reset { justify-content: end; }
+.empty-state { width: 100%; position: relative; min-height: 400px; display: flex; align-items: end; overflow: hidden; }
+.empty-art { position: absolute; inset: 0; background-image: linear-gradient(0deg, #ffffff 0%, #ffffffd9 28%, #ffffff00 70%), url('/film-empty.webp'); background-position: center, center 48%; background-size: cover; }
+.empty-copy { position: relative; z-index: 1; padding: clamp(24px, 3vw, 42px); }
+.photo-meta { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0 0; }
+.photo-meta span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.preview-actions { padding-top: 18px; }
+.form-stack, .preset-form-fields { display: grid; gap: 16px; }
+.form-stack { margin-top: 20px; }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.floating-field { position: relative; min-width: 0; }
+.floating-field > .astryx-field { position: relative; width: 100%; gap: 0; }
+.floating-field .astryx-field-label {
+  position: absolute; z-index: 1; inset-inline-start: 12px; top: 26px;
+  transform: translateY(-50%); color: var(--color-text-secondary);
+  font-size: 14px; line-height: 20px; white-space: nowrap;
+  transition: top var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard), font-size var(--duration-fast) var(--ease-standard), line-height var(--duration-fast) var(--ease-standard);
+}
+.floating-field-date .astryx-field-label { inset-inline-start: 40px; }
+.floating-field .astryx-field-label span { font-size: inherit; line-height: inherit; }
+.floating-field :is(.astryx-text-input, .astryx-number-input, .astryx-date-input, .astryx-selector) { height: 52px; min-height: 52px; }
+.floating-field :is(.astryx-text-input > input, .astryx-number-input > input, .astryx-date-input > input, .astryx-selector > button[role='combobox']) {
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+.floating-field:is([data-floating='raised'], :has(.astryx-number-input input:not(:placeholder-shown)), :has(.astryx-date-input input:not(:placeholder-shown))) .astryx-field-label {
+  top: 6px; transform: none; font-size: 11px; line-height: 14px;
+}
+.floating-field:is([data-floating='raised'], :has(.astryx-number-input input:not(:placeholder-shown)), :has(.astryx-date-input input:not(:placeholder-shown))) :is(.astryx-text-input > input, .astryx-number-input > input, .astryx-date-input > input, .astryx-selector > button[role='combobox']) {
+  transform: translateY(8px);
+}
+.floating-field[data-floating='resting'] :is(.astryx-text-input, .astryx-number-input, .astryx-date-input) input::placeholder { color: transparent; opacity: 0; }
+/* 선택 안 함일 때는 라벨이 칸 안에 내려앉으므로 값 글자를 숨긴다(스크린리더에는 남김) */
+.floating-field[data-floating='resting'] .astryx-selector > button[role='combobox'] > span { color: transparent; }
+@media (prefers-reduced-motion: reduce) {
+  .floating-field .astryx-field-label,
+  .floating-field :is(.astryx-text-input > input, .astryx-number-input > input, .astryx-date-input > input, .astryx-selector > button[role='combobox']) { transition: none; }
+}
+.preset-open, .export-bar { display: flex; justify-content: end; }
+.export-bar { padding: 24px 0 0; }
+.export-formats { gap: 4px; }
+.export-formats > button { justify-content: start; }
+.export-controls, .backup-actions { display: flex; align-items: center; gap: 8px; }
+.preset-drawer { --color-overlay: var(--preset-drawer-overlay); }
+.preset-modal-body { min-height: 0; overflow: hidden; padding: 8px 4px 8px; }
+.preset-columns { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(24px, 4vw, 52px); min-height: 0; }
+.preset-list { min-width: 0; min-height: 0; }
+.preset-items-scroll { max-height: max(60px, calc(90dvh - 150px)); min-height: 0; scrollbar-gutter: stable; }
+.section-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.preset-items { margin-top: 12px; display: flex; gap: 8px; }
+.preset-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.preset-item-main { min-width: 0; flex: 1; align-items: center; gap: 12px; }
+.preset-item-copy { min-width: 0; gap: 4px; }
+.preset-logo { width: 48px; }
+.logo-thumbnail img { object-fit: contain; }
+.item-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.empty-list { padding: 12px 0; }
+.preset-drawer-form { gap: 16px; }
+.preset-form-fields { min-width: 0; align-content: start; }
+.logo-editor { min-width: 0; gap: 12px; }
+.logo-search { align-items: center; gap: 8px; }
+.logo-search > .floating-field { flex: 1; }
+.logo-search-button { width: 52px; height: 52px; }
+.logo-results { max-height: 220px; scrollbar-gutter: stable; }
+.logo-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.logo-candidate { min-width: 0; }
+.logo-candidate-thumbnail { width: 100%; }
+.logo-candidate a { display: block; padding-top: 5px; }
+.selected-logo { display: flex; align-items: center; gap: 12px; }
+.selected-logo-thumbnail { width: 64px; }
+.selected-logo .astryx-button { margin-left: auto; }
+.form-actions { grid-column: 1 / -1; display: flex; gap: 8px; justify-content: end; }
+.confirmation { padding: 16px 0; }
+.file-picker-control { display: none; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); border: 0; }
+@media (max-width: 900px) {
+  .editor-grid { grid-template-columns: 1fr; }
+  .form-stack { grid-template-columns: 1fr 1fr; }
+  .preview-stage { min-height: 360px; }
+}
+@media (max-width: 620px) {
+  .site-header { padding: 0 20px; min-height: 68px; }
+  .workspace { padding: 20px 20px 40px; }
+  .preview-stage { min-height: 300px; }
+  .empty-state { min-height: 300px; }
+  .form-stack, .preset-columns { grid-template-columns: 1fr; }
+  .preset-modal-body { overflow-y: auto; scrollbar-gutter: stable; }
+  .preset-items-scroll { max-height: none; }
+  .preset-columns { gap: 28px; }
+  .form-actions { grid-column: auto; }
+}
+@media (max-width: 400px) {
+  .preset-dialog .astryx-dialog-header { gap: 4px; }
+  .preset-dialog .astryx-dialog-header-title-block { flex: 0 0 auto; }
+  .preset-dialog .astryx-dialog-header-end-content, .preset-dialog .backup-actions { gap: 2px; }
+  .preset-dialog .backup-actions .astryx-button { padding-inline: 4px; font-size: 12px; min-width: 0; }
+}
+@media (max-width: 310px) {
+  .preset-dialog .astryx-dialog-header { flex-wrap: wrap; }
+  .preset-dialog .astryx-dialog-header-title-block { flex-basis: 100%; }
+  .preset-dialog .astryx-dialog-header-title-block, .preset-dialog .astryx-dialog-header-end-content { margin-block: 0; }
+}

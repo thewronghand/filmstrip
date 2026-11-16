@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { parseBackup, serializeBackup } from '@/lib/backup';
+import type { PresetData } from '@/lib/models';
+
+const data: PresetData = {
+  cameras: [{ id: 'camera', brand: 'Brand', model: 'Model', lens: '', logoId: 'logo' }],
+  films: [{ id: 'film', brand: 'Film', name: '200', iso: 200 }],
+  logos: [{ id: 'logo', title: 'File:Example.png', sourceUrl: 'https://commons.wikimedia.org/wiki/File:Example.png', blob: new Blob([new Uint8Array([137, 80, 78, 71, 0, 255])], { type: 'image/png' }) }],
+};
+
+describe('backup JSON', () => {
+  it('round-trips presets, logo bytes, MIME type and source', async () => {
+    const restored = parseBackup(await serializeBackup(data));
+    expect(restored.cameras).toEqual(data.cameras);
+    expect(restored.films).toEqual(data.films);
+    expect(restored.logos[0].sourceUrl).toBe(data.logos[0].sourceUrl);
+    expect(restored.logos[0].blob.type).toBe('image/png');
+    expect(new Uint8Array(await restored.logos[0].blob.arrayBuffer())).toEqual(new Uint8Array(await data.logos[0].blob.arrayBuffer()));
+  });
+  it('rejects invalid JSON, missing logos, duplicate IDs, bad ISO, and unsafe logo data', async () => {
+    const json = { version: 1, cameras: data.cameras, films: data.films, logos: [{ id: 'logo', title: 'File:Example.png', sourceUrl: 'https://commons.wikimedia.org/wiki/File:Example.png', dataUrl: 'data:image/png;base64,iVBORwD/' }] };
+    expect(() => parseBackup('{')).toThrow();
+    expect(() => parseBackup(JSON.stringify({ ...json, logos: [] }))).toThrow();
+    expect(() => parseBackup(JSON.stringify({ ...json, cameras: [...json.cameras, json.cameras[0]] }))).toThrow();
+    expect(() => parseBackup(JSON.stringify({ ...json, films: [{ ...json.films[0], iso: 0 }] }))).toThrow();
+    expect(() => parseBackup(JSON.stringify({ ...json, logos: [{ ...json.logos[0], dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' }] }))).toThrow();
+  });
+  it('drops unknown preset and logo properties during restore', async () => {
+    const json: unknown = JSON.parse(await serializeBackup(data));
+    const object = json as { version: number; cameras: Record<string, unknown>[]; films: Record<string, unknown>[]; logos: Record<string, unknown>[] };
+    object.cameras[0].unexpected = 'camera';
+    object.films[0].unexpected = 'film';
+    object.logos[0].unexpected = 'logo';
+    const restored = parseBackup(JSON.stringify(object));
+    expect(restored.cameras[0]).not.toHaveProperty('unexpected');
+    expect(restored.films[0]).not.toHaveProperty('unexpected');
+    expect(restored.logos[0]).not.toHaveProperty('unexpected');
+  });
+
+});
