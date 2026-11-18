@@ -24,7 +24,8 @@ export function imageExtension(kind: StorageKind, contentType: unknown): string 
 }
 
 export function validUploadSize(kind: StorageKind, bytes: unknown): bytes is number {
-  const limit = kind === 'original' ? MAX_ORIGINAL_BYTES : MAX_OTHER_BYTES;
+  // 완성본도 원본 해상도라 큰 스캔이면 20MB를 넘을 수 있어 원본과 같은 상한을 쓴다
+  const limit = kind === 'original' || kind === 'rendered' ? MAX_ORIGINAL_BYTES : MAX_OTHER_BYTES;
   return typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes > 0 && bytes <= limit;
 }
 

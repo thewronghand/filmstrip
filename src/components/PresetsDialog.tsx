@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowDownTrayIcon, ArrowUpTrayIcon, PencilSquareIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { ArrowUpTrayIcon, PencilSquareIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
@@ -19,12 +19,12 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { useRef, useState, type FormEvent } from 'react';
 import { ActionButton } from '@/components/ActionButton';
 import { LogoThumbnail } from '@/components/LogoThumbnail';
+import { describeError } from '@/lib/errors';
 import { PresetForm, type PresetDraft, type PresetKind } from '@/components/PresetForm';
-import { parseBackup, serializeBackup } from '@/lib/backup';
+import { parseBackup } from '@/lib/backup';
 import { defaultLogoSearch, downloadLogo, searchLogos, type LogoCandidate } from '@/lib/commons';
-import { deletePreset, readPresets, replacePresets, savePreset } from '@/lib/db';
-import { downloadBlob } from '@/lib/download';
 import type { Camera, Film, PresetData, StoredLogo } from '@/lib/models';
+import { deletePreset, readPresets, replacePresets, savePreset } from '@/lib/presets-repo';
 
 interface DeleteTarget { kind: PresetKind; id: string }
 interface Props { isOpen: boolean; onOpenChange: (open: boolean) => void; data: PresetData; onDataChange: (data: PresetData) => void }
@@ -38,10 +38,6 @@ function newDraft(kind: PresetKind, preset?: Camera | Film): PresetDraft {
     iso: preset && 'iso' in preset ? preset.iso : null,
     logoId: preset?.logoId, searchTerm: defaultLogoSearch(brand), searchEdited: false, dirty: false,
   };
-}
-function describeError(error: unknown): string {
-  if (error instanceof TypeError) return '네트워크 요청에 실패했습니다.';
-  return error instanceof Error ? error.message : '작업을 완료하지 못했습니다.';
 }
 
 export function PresetsDialog({ isOpen, onOpenChange, data, onDataChange }: Props) {
@@ -75,6 +71,7 @@ export function PresetsDialog({ isOpen, onOpenChange, data, onDataChange }: Prop
     }, 0);
   }
   async function refresh() { onDataChange(await readPresets()); }
+  async function refreshAfterFailure() { try { await refresh(); } catch { /* Preserve the original error. */ } }
   function changeOpen(open: boolean) {
     if (working || (!open && drawerOpen)) return;
     if (!open) { clearForm(); setRestoreData(null); setDeleteTarget(null); setError(''); }
@@ -103,7 +100,7 @@ export function PresetsDialog({ isOpen, onOpenChange, data, onDataChange }: Prop
       if (draft.pendingLogo) toast({ body: '로고를 저장했습니다.', uniqueID: 'logo-save' });
       toast({ body: '프리셋을 저장했습니다.', uniqueID: 'preset-save' });
       clearForm();
-    } catch (failure) { setFormError(describeError(failure)); }
+    } catch (failure) { await refreshAfterFailure(); setFormError(describeError(failure)); }
     finally { setWorking(false); }
   }
   async function search() {
@@ -131,15 +128,8 @@ export function PresetsDialog({ isOpen, onOpenChange, data, onDataChange }: Prop
       await deletePreset(target.kind === 'camera' ? 'cameras' : 'films', target.id);
       await refresh(); setDeleteTarget(null);
       toast({ body: '프리셋을 삭제했습니다.', uniqueID: 'preset-delete' });
-    } catch (failure) { setError(describeError(failure)); setDeleteTarget(null); }
+    } catch (failure) { await refreshAfterFailure(); setError(describeError(failure)); setDeleteTarget(null); }
     finally { setWorking(false); }
-  }
-  async function backup() {
-    try {
-      const json = await serializeBackup(await readPresets());
-      downloadBlob(new Blob([json], { type: 'application/json' }), 'filmstrip-presets.json');
-      setError(''); toast({ body: '백업을 내보냈습니다.', uniqueID: 'backup-export' });
-    } catch (failure) { setError(describeError(failure)); }
   }
   async function requestRestore(file: File | undefined) {
     if (!file || hasUnsavedChanges()) return;
@@ -152,7 +142,7 @@ export function PresetsDialog({ isOpen, onOpenChange, data, onDataChange }: Prop
     try {
       await replacePresets(restoreData); await refresh(); setRestoreData(null);
       toast({ body: '백업을 가져왔습니다.', uniqueID: 'backup-import' });
-    } catch (failure) { setError(describeError(failure)); setRestoreData(null); }
+    } catch (failure) { await refreshAfterFailure(); setError(describeError(failure)); setRestoreData(null); }
     finally { setWorking(false); }
   }
   function formTrigger(kind: PresetKind, preset?: Camera | Film) {
@@ -172,7 +162,7 @@ export function PresetsDialog({ isOpen, onOpenChange, data, onDataChange }: Prop
   function changeDrawerOpen(open: boolean) { if (!open && !working) clearForm(); }
 
   return <><Dialog className="preset-dialog" isOpen={isOpen} onOpenChange={changeOpen} width={920} maxHeight="90dvh" purpose="info">
-    <DialogHeader title="프리셋" onOpenChange={changeOpen} hasDivider={false} endContent={<HStack className="backup-actions"><ActionButton label="가져오기" size="sm" icon={<Icon icon={ArrowUpTrayIcon} />} isDisabled={working || drawerOpen || Boolean(restoreData)} onClick={() => importInput.current?.click()} /><ActionButton label="내보내기" size="sm" icon={<Icon icon={ArrowDownTrayIcon} />} isDisabled={working || drawerOpen || Boolean(restoreData)} onClick={() => { void backup(); }} /></HStack>} />
+    <DialogHeader title="프리셋" onOpenChange={changeOpen} hasDivider={false} endContent={<HStack className="backup-actions"><ActionButton label="가져오기" size="sm" icon={<Icon icon={ArrowUpTrayIcon} />} isDisabled={working || drawerOpen || Boolean(restoreData)} onClick={() => importInput.current?.click()} /></HStack>} />
     {isOpen && <VStack className="preset-modal-body">
       <VStack role="status" aria-live="polite">{error && <Banner status="error" title={error} container="section" />}</VStack>
       <FileInput label="백업 가져오기" isLabelHidden ref={importInput} value={null} accept="application/json,.json" onChange={(files) => { void requestRestore(Array.isArray(files) ? files[0] : files ?? undefined); }} containerClassName="file-picker-control" />

@@ -1,0 +1,186 @@
+import { loadImage } from '@/lib/download';
+import { loadFrameFonts } from '@/lib/font';
+import { drawFrame } from '@/lib/frame';
+import { calculateLayout } from '@/lib/layout';
+import type { FrameSlots, SlotOverrides } from '@/lib/slots';
+import { deleteObjectBatches, downloadObjects, uploadObject } from '@/lib/storage-objects';
+import { createClient } from '@/lib/supabase/browser';
+
+export interface AlbumInputs {
+  date: string;
+  cameraId: string;
+  filmId: string;
+  iso: string;
+  aperture: string;
+  shutter: string;
+  photographer: string;
+  overrides: SlotOverrides;
+}
+
+interface PhotoRow {
+  id: string;
+  taken_on: string | null;
+  camera_id: string | null;
+  film_id: string | null;
+  iso: string;
+  aperture: string;
+  shutter: string;
+  photographer: string;
+  slot_overrides: SlotOverrides;
+  original_key: string;
+  original_width: number;
+  original_height: number;
+  original_mime: string;
+  original_bytes: number;
+  rendered_key: string;
+  rendered_width: number;
+  rendered_height: number;
+  rendered_format: string;
+  thumbnail_key: string;
+  thumbnail_width: number;
+  thumbnail_height: number;
+}
+
+export interface RenderedAlbumImages {
+  rendered: Blob;
+  renderedWidth: number;
+  renderedHeight: number;
+  thumbnail: Blob;
+  thumbnailWidth: number;
+  thumbnailHeight: number;
+}
+
+export function thumbnailDimensions(width: number, height: number): { width: number; height: number } {
+  const scale = Math.min(1, 1200 / Math.max(width, height));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+function canvasJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('이미지를 만들지 못했습니다.')), 'image/jpeg', quality));
+}
+
+export async function renderAlbumImages(image: HTMLImageElement, slots: FrameSlots, logo: HTMLImageElement | null): Promise<RenderedAlbumImages> {
+  await loadFrameFonts(slots);
+  const layout = calculateLayout(image.naturalWidth, image.naturalHeight);
+  const canvas = document.createElement('canvas');
+  const thumbnailCanvas = document.createElement('canvas');
+  try {
+    canvas.width = layout.width; canvas.height = layout.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('이미지를 만들지 못했습니다.');
+    drawFrame(context, image, slots, logo, 1, true);
+    const rendered = await canvasJpeg(canvas, 0.92);
+    const thumbnail = thumbnailDimensions(layout.width, layout.height);
+    thumbnailCanvas.width = thumbnail.width; thumbnailCanvas.height = thumbnail.height;
+    const thumbnailContext = thumbnailCanvas.getContext('2d');
+    if (!thumbnailContext) throw new Error('썸네일을 만들지 못했습니다.');
+    thumbnailContext.imageSmoothingQuality = 'high';
+    thumbnailContext.drawImage(canvas, 0, 0, thumbnail.width, thumbnail.height);
+    return {
+      rendered, renderedWidth: layout.width, renderedHeight: layout.height,
+      thumbnail: await canvasJpeg(thumbnailCanvas, 0.85), thumbnailWidth: thumbnail.width, thumbnailHeight: thumbnail.height,
+    };
+  } finally {
+    canvas.width = 1; canvas.height = 1;
+    thumbnailCanvas.width = 1; thumbnailCanvas.height = 1;
+  }
+}
+
+type Client = ReturnType<typeof createClient>;
+async function readPhoto(client: Client, id: string): Promise<PhotoRow | null> {
+  const { data, error } = await client.from('photos').select('*').eq('id', id).maybeSingle();
+  if (error) throw error;
+  return data as PhotoRow | null;
+}
+
+export async function loadAlbumPhoto(id: string): Promise<{ id: string; image: HTMLImageElement; original: Blob; name: string; inputs: AlbumInputs }> {
+  const client = createClient();
+  const photo = await readPhoto(client, id);
+  if (!photo) throw new Error('앨범 사진을 찾을 수 없습니다.');
+  const [cameras, films, blobs] = await Promise.all([
+    client.from('cameras').select('id'),
+    client.from('films').select('id'),
+    downloadObjects([photo.original_key]),
+  ]);
+  if (cameras.error) throw cameras.error;
+  if (films.error) throw films.error;
+  const fetched = blobs.get(photo.original_key);
+  if (!fetched) throw new Error('원본을 불러오지 못했습니다.');
+  const original = fetched.type === photo.original_mime ? fetched : fetched.slice(0, fetched.size, photo.original_mime);
+  const image = await loadImage(original);
+  const extension = photo.original_mime === 'image/png' ? 'png' : photo.original_mime === 'image/webp' ? 'webp' : 'jpg';
+  return {
+    id: photo.id, image, original, name: `photo-${photo.id}.${extension}`,
+    inputs: {
+      date: photo.taken_on ?? '',
+      cameraId: photo.camera_id && cameras.data.some((camera: { id: string }) => camera.id === photo.camera_id) ? photo.camera_id : 'none',
+      filmId: photo.film_id && films.data.some((film: { id: string }) => film.id === photo.film_id) ? photo.film_id : 'none',
+      iso: photo.iso, aperture: photo.aperture, shutter: photo.shutter, photographer: photo.photographer, overrides: photo.slot_overrides,
+    },
+  };
+}
+
+interface SaveAlbumPhoto {
+  id: string | null;
+  newId?: string;
+  original: Blob;
+  originalWidth: number;
+  originalHeight: number;
+  images: RenderedAlbumImages;
+  inputs: AlbumInputs;
+}
+
+async function cleanupAfterFailure(client: Client, id: string, pendingKeys: string[], writeAttempted: boolean, writeRejected: boolean): Promise<PhotoRow | null> {
+  if (!pendingKeys.length) return null;
+  try {
+    const current = writeAttempted ? await readPhoto(client, id) : null;
+    if (!writeAttempted || writeRejected) {
+      const retained = new Set(current ? [current.original_key, current.rendered_key, current.thumbnail_key] : []);
+      await deleteObjectBatches(pendingKeys.filter((key) => !retained.has(key)));
+    }
+    return current;
+  } catch { return null; }
+}
+
+export async function saveAlbumPhoto(input: SaveAlbumPhoto): Promise<{ id: string; cleanupFailed: boolean }> {
+  const client = createClient();
+  const id = input.id ?? input.newId ?? crypto.randomUUID();
+  const previous = input.id || input.newId ? await readPhoto(client, id) : null;
+  if (input.id && !previous) throw new Error('앨범 사진을 찾을 수 없습니다.');
+  const pendingKeys: string[] = [];
+  let writeAttempted = false;
+  let writeRejected = false;
+  let renderedKey = '';
+  let thumbnailKey = '';
+  try {
+    const originalKey = previous?.original_key ?? await uploadObject('original', input.original, pendingKeys);
+    renderedKey = await uploadObject('rendered', input.images.rendered, pendingKeys);
+    thumbnailKey = await uploadObject('thumbnail', input.images.thumbnail, pendingKeys);
+    const changes = {
+      taken_on: input.inputs.date || null,
+      camera_id: input.inputs.cameraId === 'none' ? null : input.inputs.cameraId,
+      film_id: input.inputs.filmId === 'none' ? null : input.inputs.filmId,
+      iso: input.inputs.iso, aperture: input.inputs.aperture, shutter: input.inputs.shutter,
+      photographer: input.inputs.photographer, slot_overrides: input.inputs.overrides,
+      rendered_key: renderedKey, rendered_width: input.images.renderedWidth, rendered_height: input.images.renderedHeight, rendered_format: 'jpeg',
+      thumbnail_key: thumbnailKey, thumbnail_width: input.images.thumbnailWidth, thumbnail_height: input.images.thumbnailHeight,
+    };
+    writeAttempted = true;
+    const result = previous
+      ? await client.from('photos').update(changes).eq('id', id).select('id').single()
+      : await client.from('photos').insert({ ...changes, id, original_key: originalKey, original_width: input.originalWidth, original_height: input.originalHeight, original_mime: input.original.type, original_bytes: input.original.size }).select('id').single();
+    if (result.error) {
+      // Transport failures and gateway timeouts can precede a late DB commit.
+      writeRejected = result.status >= 400 && result.status < 500 && result.status !== 408 && result.status !== 429;
+      throw result.error;
+    }
+  } catch (error) {
+    const current = await cleanupAfterFailure(client, id, pendingKeys, writeAttempted, writeRejected);
+    // A timed-out response can hide a successful write; retain its objects and treat it as saved.
+    if (!current || current.rendered_key !== renderedKey || current.thumbnail_key !== thumbnailKey || !renderedKey || !thumbnailKey) throw error;
+  }
+  if (!previous) return { id, cleanupFailed: false };
+  const oldKeys = [previous.rendered_key, previous.thumbnail_key].filter((key) => key !== previous.original_key && !pendingKeys.includes(key));
+  try { await deleteObjectBatches(oldKeys); return { id, cleanupFailed: false }; }
+  catch { return { id, cleanupFailed: true }; }
+}

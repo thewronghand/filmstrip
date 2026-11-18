@@ -18,6 +18,8 @@ describe('R2 upload validation', () => {
     expect(validUploadSize('original', MAX_ORIGINAL_BYTES + 1)).toBe(false);
     expect(validUploadSize('logo', MAX_OTHER_BYTES)).toBe(true);
     expect(validUploadSize('thumbnail', MAX_OTHER_BYTES + 1)).toBe(false);
+    expect(validUploadSize('rendered', MAX_OTHER_BYTES + 1)).toBe(true);
+    expect(validUploadSize('rendered', MAX_ORIGINAL_BYTES + 1)).toBe(false);
     for (const bytes of [0, -1, 1.5, NaN, Infinity, '1']) expect(validUploadSize('original', bytes)).toBe(false);
   });
 });
