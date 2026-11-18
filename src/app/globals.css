@@ -31,6 +31,8 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .site-header { display: flex; align-items: center; min-height: 78px; padding: 0 5.2%; }
 .wordmark { font-size: 27px; font-weight: 800; letter-spacing: -1px; text-decoration: none; }
 .workspace { padding: 30px 5.2% 60px; }
+.login-screen { min-height: 100vh; align-items: center; justify-content: center; gap: 24px; padding: 20px; }
+.login-status { width: min(100%, 360px); }
 .editor-grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(300px, .86fr); gap: clamp(28px, 4.5vw, 76px); }
 .preview-stage { min-height: 400px; display: flex; align-items: center; justify-content: center; }
 .preview-stage.is-dragging { outline: 2px dashed var(--color-accent); outline-offset: 4px; }

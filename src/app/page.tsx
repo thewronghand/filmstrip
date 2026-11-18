@@ -2,6 +2,7 @@
 
 import { AdjustmentsHorizontalIcon } from '@heroicons/react/24/outline';
 import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
 import type { ISODateString } from '@astryxdesign/core/Calendar';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { FileInput } from '@astryxdesign/core/FileInput';
@@ -31,6 +32,7 @@ import { calculateLayout, type FrameLayout } from '@/lib/layout';
 import { loadLogo } from '@/lib/logo';
 import type { PresetData } from '@/lib/models';
 import { deriveSlots, type FrameSlots, type LogoOverride, type SlotOverrides, type TextSlot } from '@/lib/slots';
+import { createClient } from '@/lib/supabase/browser';
 
 const emptyPresets: PresetData = { cameras: [], films: [], logos: [] };
 function localToday(): string {
@@ -80,7 +82,7 @@ function FramePreview({ image, slots, logo, overrides, hasCameraLogo, hasFilmLog
   </VStack>;
 }
 
-export default function Home() {
+function Editor({ onSignOut }: { onSignOut: () => void }) {
   const [presets, setPresets] = useState<PresetData>(emptyPresets);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [cameraId, setCameraId] = useState('none');
@@ -174,7 +176,7 @@ export default function Home() {
   }
 
   return <VStack className="app-shell">
-    <Header />
+    <Header onSignOut={onSignOut} />
     <VStack as="main" className="workspace">
       <Heading level={1} className="visually-hidden">편집기</Heading>
       <VStack role="status" aria-live="polite">{message && <Banner status="error" title={message} container="section" />}</VStack>
@@ -202,5 +204,58 @@ export default function Home() {
       </Grid>
     </VStack>
     <PresetsDialog isOpen={presetsOpen} onOpenChange={setPresetsOpen} data={presets} onDataChange={updatePresets} />
+  </VStack>;
+}
+
+export default function Home() {
+  const [authenticated, setAuthenticated] = useState(false);
+  // 세션 확인 전에 로그인 화면이 잠깐 비치지 않도록 확인이 끝날 때까지 아무것도 그리지 않는다
+  const [checked, setChecked] = useState(false);
+  const [authMessage, setAuthMessage] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { data: { subscription } } = createClient().auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') { controller.abort(); setAuthenticated(false); setChecked(true); }
+    });
+    async function checkSession() {
+      try {
+        const response = await fetch('/api/auth/session', { cache: 'no-store', signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (response.ok) { setAuthenticated(true); return; }
+        const url = new URL(window.location.href);
+        const error = url.searchParams.get('auth_error');
+        // 새로고침 때 같은 오류가 다시 뜨지 않도록 읽은 뒤 주소에서 지운다
+        if (error) { url.searchParams.delete('auth_error'); window.history.replaceState(null, '', url); }
+        if (response.status === 403 || error === 'forbidden') setAuthMessage('허용되지 않은 계정입니다.');
+        else if (error === 'login') setAuthMessage('로그인하지 못했습니다. 다시 시도해 주세요.');
+        else if (response.status !== 401) setAuthMessage('로그인 상태를 확인할 수 없습니다.');
+      } catch {
+        if (!controller.signal.aborted) setAuthMessage('로그인 상태를 확인할 수 없습니다.');
+      } finally {
+        if (!controller.signal.aborted) setChecked(true);
+      }
+    }
+    void checkSession();
+    return () => { controller.abort(); subscription.unsubscribe(); };
+  }, []);
+
+  async function signIn() {
+    setAuthMessage('');
+    try {
+      const { error } = await createClient().auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: `${window.location.origin}/auth/callback` },
+      });
+      if (error) setAuthMessage('로그인하지 못했습니다. 다시 시도해 주세요.');
+    } catch { setAuthMessage('로그인하지 못했습니다. 다시 시도해 주세요.'); }
+  }
+
+  if (authenticated) return <Editor onSignOut={() => { setAuthenticated(false); setChecked(true); setAuthMessage(''); }} />;
+  if (!checked) return null;
+  return <VStack as="main" className="login-screen">
+    <Heading level={1} className="wordmark">filmstrip.</Heading>
+    <Button label="Google로 로그인" variant="primary" size="lg" clickAction={signIn} />
+    <VStack role="status" aria-live="polite" className="login-status">{authMessage && <Banner status="error" title={authMessage} container="section" />}</VStack>
   </VStack>;
 }
