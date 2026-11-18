@@ -1,6 +1,7 @@
 'use client';
 
 import { AdjustmentsHorizontalIcon } from '@heroicons/react/24/outline';
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import type { ISODateString } from '@astryxdesign/core/Calendar';
@@ -13,19 +14,22 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { useEntryAnimation } from '@astryxdesign/core/hooks';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Popover } from '@astryxdesign/core/Popover';
+import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { Selector } from '@astryxdesign/core/Selector';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type DragEvent } from 'react';
 import { ActionButton } from '@/components/ActionButton';
+import { AlbumGrid } from '@/components/AlbumGrid';
 import { FloatingField } from '@/components/FloatingField';
 import { Header } from '@/components/Header';
 import { PresetsDialog } from '@/components/PresetsDialog';
 import { StripEditor } from '@/components/StripEditor';
 import { describeError } from '@/lib/errors';
-import { loadAlbumPhoto, renderAlbumImages, saveAlbumPhoto } from '@/lib/album';
+import { loadAlbumPhoto, renderAlbumImages, saveAlbumPhoto, type AlbumInputs } from '@/lib/album';
+import { editorSnapshot, hasUnsavedEdits, type AlbumChange, type EditorSnapshot } from '@/lib/album-gallery';
 import { downloadBlob, loadImage } from '@/lib/download';
 import { preventFileNavigation } from '@/lib/drag';
 import { loadFrameFonts } from '@/lib/font';
@@ -33,9 +37,10 @@ import { drawFrame } from '@/lib/frame';
 import { calculateLayout, type FrameLayout } from '@/lib/layout';
 import { loadLogo } from '@/lib/logo';
 import type { PresetData } from '@/lib/models';
-import { readPresets } from '@/lib/presets-repo';
+import { clearLogoCache, readPresets, selectedLogoOrThrow } from '@/lib/presets-repo';
 import { deriveSlots, type FrameSlots, type LogoOverride, type SlotOverrides, type TextSlot } from '@/lib/slots';
 import { createClient } from '@/lib/supabase/browser';
+import { abortPendingUploads, enableUploads } from '@/lib/storage';
 
 const emptyPresets: PresetData = { cameras: [], films: [], logos: [] };
 function localToday(): string {
@@ -85,8 +90,9 @@ function FramePreview({ image, slots, logo, overrides, hasCameraLogo, hasFilmLog
   </VStack>;
 }
 
-function Editor({ onSignOut, albumPhotoToOpen }: { onSignOut: () => void; albumPhotoToOpen?: string }) {
+function Editor({ onSignOut }: { onSignOut: () => void }) {
   const [presets, setPresets] = useState<PresetData>(emptyPresets);
+  const [failedLogoIds, setFailedLogoIds] = useState<string[]>([]);
   const [presetsLoading, setPresetsLoading] = useState(true);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [cameraId, setCameraId] = useState('none');
@@ -105,38 +111,39 @@ function Editor({ onSignOut, albumPhotoToOpen }: { onSignOut: () => void; albumP
   const [exportOpen, setExportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [albumBusy, setAlbumBusy] = useState(false);
+  const [albumOpening, setAlbumOpening] = useState(false);
+  const [albumChanges, setAlbumChanges] = useState<AlbumChange[]>([]);
+  const [pendingOpenId, setPendingOpenId] = useState<string | null>(null);
+  const [saveProgress, setSaveProgress] = useState<{ label: string; percent?: number; done?: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [message, setMessage] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
+  const editorGrid = useRef<HTMLDivElement>(null);
+  const progressTimer = useRef<number | undefined>(undefined);
   const photoSequence = useRef(0);
   const pendingAlbumId = useRef<string | null>(null);
+  const savedSnapshot = useRef<EditorSnapshot | null>(null);
+  const pendingOpenDecision = useRef<((open: boolean) => void) | null>(null);
+  const changeSequence = useRef(0);
   const toast = useToast();
   const camera = presets.cameras.find((item) => item.id === cameraId);
   const film = presets.films.find((item) => item.id === filmId);
   const slots = useMemo(() => deriveSlots({ date, iso, aperture, shutter, photographer, camera, film }, overrides), [date, iso, aperture, shutter, photographer, camera, film, overrides]);
   const logoId = slots.logo.kind === 'image' ? slots.logo.logoId : undefined;
   const activeLogo = loadedLogo && loadedLogo.id === logoId ? loadedLogo : null;
+  const inputs: AlbumInputs = { date, cameraId, filmId, iso, aperture, shutter, photographer, overrides };
+  const currentSnapshot = photo ? editorSnapshot(photo.original, inputs, slots) : null;
+  const handleAlbumChange = useCallback((sequence: number) => setAlbumChanges((previous) => previous.filter((change) => change.sequence !== sequence)), []);
 
   useEffect(() => {
     let cancelled = false;
-    readPresets().then((data) => { if (!cancelled) { setPresets(data); setPresetsLoading(false); } }).catch(() => { if (!cancelled) { setMessage('프리셋을 불러오지 못했습니다.'); setPresetsLoading(false); } });
+    readPresets().then((data) => { if (!cancelled) { setPresets(data); setFailedLogoIds(data.failedLogoIds); setPresetsLoading(false); } }).catch(() => { if (!cancelled) { setMessage('프리셋을 불러오지 못했습니다.'); setPresetsLoading(false); } });
     return () => { cancelled = true; };
   }, []);
   useEffect(() => {
-    if (!albumPhotoToOpen || presetsLoading) return;
-    let cancelled = false;
-    const sequence = ++photoSequence.current;
-    loadAlbumPhoto(albumPhotoToOpen).then((loaded) => {
-      if (cancelled || sequence !== photoSequence.current) return;
-      photoSequence.current += 1;
-      setPhoto({ image: loaded.image, original: loaded.original, name: loaded.name });
-      setAlbumPhotoId(loaded.id); pendingAlbumId.current = null;
-      setDate(loaded.inputs.date); setCameraId(loaded.inputs.cameraId); setFilmId(loaded.inputs.filmId);
-      setIso(loaded.inputs.iso); setAperture(loaded.inputs.aperture); setShutter(loaded.inputs.shutter);
-      setPhotographer(loaded.inputs.photographer); setOverrides(loaded.inputs.overrides); setMessage('');
-    }).catch(() => { if (!cancelled && sequence === photoSequence.current) setMessage('앨범 사진을 불러오지 못했습니다.'); });
-    return () => { cancelled = true; };
-  }, [albumPhotoToOpen, presetsLoading]);
+    enableUploads();
+    return () => { abortPendingUploads(); window.clearTimeout(progressTimer.current); pendingOpenDecision.current?.(false); pendingOpenDecision.current = null; };
+  }, []);
   useEffect(() => {
     let cancelled = false;
     const logo = presets.logos.find((item) => item.id === logoId);
@@ -151,8 +158,43 @@ function Editor({ onSignOut, albumPhotoToOpen }: { onSignOut: () => void; albumP
 
   function updatePresets(data: PresetData) {
     setPresets(data);
+    setFailedLogoIds('failedLogoIds' in data && Array.isArray(data.failedLogoIds) ? data.failedLogoIds.filter((id): id is string => typeof id === 'string') : []);
     setCameraId((id) => id === 'none' || data.cameras.some((item) => item.id === id) ? id : 'none');
     setFilmId((id) => id === 'none' || data.films.some((item) => item.id === id) ? id : 'none');
+  }
+  async function openAlbumPhoto(id: string) {
+    const sequence = ++photoSequence.current;
+    setAlbumOpening(true);
+    try {
+      const loaded = await loadAlbumPhoto(id);
+      if (sequence !== photoSequence.current) return;
+      setPhoto({ image: loaded.image, original: loaded.original, name: loaded.name });
+      setAlbumPhotoId(loaded.id); pendingAlbumId.current = null;
+      setDate(loaded.inputs.date); setCameraId(loaded.inputs.cameraId); setFilmId(loaded.inputs.filmId);
+      setIso(loaded.inputs.iso); setAperture(loaded.inputs.aperture); setShutter(loaded.inputs.shutter);
+      setPhotographer(loaded.inputs.photographer); setOverrides(loaded.inputs.overrides); setMessage('');
+      const openedSlots = deriveSlots({ ...loaded.inputs, camera: presets.cameras.find((item) => item.id === loaded.inputs.cameraId), film: presets.films.find((item) => item.id === loaded.inputs.filmId) }, loaded.inputs.overrides);
+      savedSnapshot.current = editorSnapshot(loaded.original, loaded.inputs, openedSlots);
+      editorGrid.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (error) { if (sequence === photoSequence.current) throw error; }
+    finally { setAlbumOpening(false); }
+  }
+  function decideOpen(open: boolean) {
+    setPendingOpenId(null);
+    pendingOpenDecision.current?.(open);
+    pendingOpenDecision.current = null;
+  }
+  async function requestOpenAlbum(id: string) {
+    if (hasUnsavedEdits(currentSnapshot, savedSnapshot.current)) {
+      const confirmed = await new Promise<boolean>((resolve) => { pendingOpenDecision.current = resolve; setPendingOpenId(id); });
+      if (!confirmed) return;
+    }
+    await openAlbumPhoto(id);
+  }
+  function finishProgress(label: string) {
+    window.clearTimeout(progressTimer.current);
+    setSaveProgress({ label, percent: 100, done: true });
+    progressTimer.current = window.setTimeout(() => setSaveProgress(null), 5000);
   }
   async function choosePhoto(file: File | undefined) {
     if (!file || albumBusy) return;
@@ -181,45 +223,55 @@ function Editor({ onSignOut, albumPhotoToOpen }: { onSignOut: () => void; albumP
     setOverrides((previous) => { const next = { ...previous }; if (logo) next.logo = logo; else delete next.logo; return next; });
   }
   async function exportImage(format: 'jpeg' | 'png') {
-    if (!photo || busy) return;
+    if (!photo || busy || albumOpening) return;
     setBusy(true); setMessage('');
     try {
+      const stored = selectedLogoOrThrow(logoId, presets, failedLogoIds);
       await loadFrameFonts(slots);
       const layout = calculateLayout(photo.image.naturalWidth, photo.image.naturalHeight);
       const canvas = document.createElement('canvas');
       canvas.width = layout.width; canvas.height = layout.height;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('canvas');
-      const stored = presets.logos.find((item) => item.id === logoId);
-      if (logoId && !stored) throw new Error('logo');
       const exportLogo = stored ? await loadLogo(stored.blob) : null;
       drawFrame(context, photo.image, slots, exportLogo, 1, format === 'jpeg');
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, `image/${format}`, 0.95));
       if (!blob) throw new Error('blob');
       downloadBlob(blob, `${photo.name.replace(/\.[^.]+$/, '') || 'photo'}-filmstrip.${format === 'jpeg' ? 'jpg' : 'png'}`);
+      // 파일로 내보내기는 앨범 저장이 아니므로 '저장됨' 기준을 바꾸지 않는다(다시 편집할 수 없는 jpg만 남기 때문)
+      finishProgress('이미지를 저장했습니다.');
       canvas.width = 1; canvas.height = 1;
-    } catch { setMessage('이미지를 내보내지 못했습니다. 이미지 크기와 로고를 확인해 주세요.'); }
+    } catch (error) { setMessage(describeError(error, '이미지를 내보내지 못했습니다. 이미지 크기와 로고를 확인해 주세요.')); }
     finally { setBusy(false); }
   }
   async function saveToAlbum() {
-    if (!photo || busy || albumBusy) return;
+    if (!photo || busy || albumBusy || albumOpening) return;
     const sequence = photoSequence.current;
+    const snapshot = editorSnapshot(photo.original, inputs, slots);
+    const changeKind = albumPhotoId ? 'update' : 'insert';
     setAlbumBusy(true); setMessage('');
+    window.clearTimeout(progressTimer.current);
+    setSaveProgress({ label: '이미지 렌더링 중' });
     try {
       if (!albumPhotoId && !pendingAlbumId.current) pendingAlbumId.current = crypto.randomUUID();
-      const stored = presets.logos.find((item) => item.id === logoId);
-      if (logoId && !stored) throw new Error('저장된 로고를 찾을 수 없습니다.');
+      const stored = selectedLogoOrThrow(logoId, presets, failedLogoIds);
       const logo = stored ? await loadLogo(stored.blob) : null;
       const images = await renderAlbumImages(photo.image, slots, logo);
       const result = await saveAlbumPhoto({
         id: albumPhotoId, newId: albumPhotoId ? undefined : pendingAlbumId.current ?? undefined,
-        original: photo.original, originalWidth: photo.image.naturalWidth, originalHeight: photo.image.naturalHeight, images,
-        inputs: { date, cameraId, filmId, iso, aperture, shutter, photographer, overrides },
+        original: photo.original, originalFilename: photo.name, originalWidth: photo.image.naturalWidth, originalHeight: photo.image.naturalHeight, images,
+        inputs,
+      }, (progress) => {
+        const labels = { original: '원본 업로드', rendered: '완성본 업로드', thumbnail: '썸네일 업로드', database: '앨범에 저장 중' };
+        setSaveProgress({ label: labels[progress.stage], percent: progress.percent });
       });
-      if (sequence === photoSequence.current) { setAlbumPhotoId(result.id); pendingAlbumId.current = null; }
+      if (sequence === photoSequence.current) { setAlbumPhotoId(result.id); pendingAlbumId.current = null; savedSnapshot.current = snapshot; }
       if (result.cleanupFailed) setMessage('앨범에 저장했지만 이전 이미지를 정리하지 못했습니다.');
+      const change: AlbumChange = { id: result.id, kind: changeKind, sequence: ++changeSequence.current };
+      setAlbumChanges((previous) => [...previous, change]);
       toast({ body: '앨범에 저장했습니다.', uniqueID: 'album-save' });
-    } catch (error) { setMessage(describeError(error, '앨범에 저장하지 못했습니다.')); }
+      finishProgress('앨범에 저장했습니다.');
+    } catch (error) { setSaveProgress(null); setMessage(describeError(error, '앨범에 저장하지 못했습니다.')); }
     finally { setAlbumBusy(false); }
   }
 
@@ -227,9 +279,9 @@ function Editor({ onSignOut, albumPhotoToOpen }: { onSignOut: () => void; albumP
     <Header onSignOut={onSignOut} />
     <VStack as="main" className="workspace">
       <Heading level={1} className="visually-hidden">편집기</Heading>
-      <VStack role="status" aria-live="polite">{message && <Banner status="error" title={message} container="section" />}</VStack>
+      <VStack role="status" aria-live="polite">{message && <Banner status="error" title={message} container="section" />}{!message && logoId && failedLogoIds.includes(logoId) && <Banner status="warning" title="로고를 불러오지 못했습니다. 새로고침해 주세요." container="section" />}</VStack>
       <FileInput label="사진 선택" isLabelHidden ref={fileInput} value={null} accept="image/jpeg,image/png" isDisabled={albumBusy} onChange={(files) => { void choosePhoto(Array.isArray(files) ? files[0] : files ?? undefined); }} containerClassName="file-picker-control" />
-      <Grid className="editor-grid">
+      <Grid className="editor-grid" ref={editorGrid}>
         <VStack as="section" className="preview-column" aria-label="미리보기">
           <HStack className={`preview-stage ${dragging ? 'is-dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={onDrop}>
             {photo ? <FramePreview key={photo.image.src} image={photo.image} slots={slots} logo={activeLogo?.image ?? null} overrides={overrides} hasCameraLogo={Boolean(camera?.logoId)} hasFilmLogo={Boolean(film?.logoId)} onText={(key, value) => setOverrides((previous) => ({ ...previous, [key]: value }))} onLogo={setLogo} onReset={resetSlot} onError={setMessage} /> : <HStack className="empty-state"><HStack className="empty-art" aria-hidden="true" /><VStack className="empty-copy" hAlign="start"><ActionButton label="사진 선택" variant="primary" size="lg" isDisabled={albumBusy} onClick={() => fileInput.current?.click()} /></VStack></HStack>}
@@ -238,20 +290,23 @@ function Editor({ onSignOut, albumPhotoToOpen }: { onSignOut: () => void; albumP
           {photo && <HStack className="preview-actions"><ActionButton label="다른 사진 선택" isDisabled={albumBusy} onClick={() => fileInput.current?.click()} /></HStack>}
         </VStack>
         <VStack as="aside" className="editor-panel" aria-label="촬영 정보">
-          <HStack className="preset-open"><ActionButton label="프리셋" isDisabled={presetsLoading || albumBusy} icon={<Icon icon={AdjustmentsHorizontalIcon} />} onClick={() => setPresetsOpen(true)} /></HStack>
+          <HStack className="preset-open"><ActionButton label="프리셋" isDisabled={albumBusy || albumOpening} icon={<Icon icon={AdjustmentsHorizontalIcon} />} onClick={() => setPresetsOpen(true)} /></HStack>
           <FormLayout className="form-stack">
             <FloatingField hasValue={Boolean(date)} isDate><DateInput size="lg" label="촬영 날짜" value={(date || undefined) as ISODateString | undefined} onChange={(value) => setDate(value ?? '')} hasClear /></FloatingField>
-            <FloatingField hasValue={cameraId !== 'none'}><Selector size="lg" label="카메라" isDisabled={presetsLoading} value={cameraId} onChange={setCameraId} options={[{ value: 'none', label: '선택 안 함' }, ...presets.cameras.map((item) => ({ value: item.id, label: `${item.brand} ${item.model}` }))]} /></FloatingField>
-            <FloatingField hasValue={filmId !== 'none'}><Selector size="lg" label="필름" isDisabled={presetsLoading} value={filmId} onChange={chooseFilm} options={[{ value: 'none', label: '선택 안 함' }, ...presets.films.map((item) => ({ value: item.id, label: `${item.brand} ${item.name} · ISO ${item.iso}` }))]} /></FloatingField>
+            <FloatingField hasValue={cameraId !== 'none'}><Selector size="lg" label="카메라" isDisabled={presetsLoading} isLoading={presetsLoading} value={cameraId} onChange={setCameraId} options={[{ value: 'none', label: '선택 안 함' }, ...presets.cameras.map((item) => ({ value: item.id, label: `${item.brand} ${item.model}` }))]} /></FloatingField>
+            <FloatingField hasValue={filmId !== 'none'}><Selector size="lg" label="필름" isDisabled={presetsLoading} isLoading={presetsLoading} value={filmId} onChange={chooseFilm} options={[{ value: 'none', label: '선택 안 함' }, ...presets.films.map((item) => ({ value: item.id, label: `${item.brand} ${item.name} · ISO ${item.iso}` }))]} /></FloatingField>
             <FloatingField hasValue={Boolean(iso)}><TextInput size="lg" label="ISO" value={iso} onChange={setIso} inputMode="numeric" placeholder="예: 100" /></FloatingField>
             <Grid className="form-row"><FloatingField hasValue={Boolean(aperture)}><TextInput size="lg" label="조리개" value={aperture} onChange={setAperture} placeholder="예: F5.6" /></FloatingField><FloatingField hasValue={Boolean(shutter)}><TextInput size="lg" label="셔터" value={shutter} onChange={setShutter} placeholder="예: 1/500" /></FloatingField></Grid>
             <FloatingField hasValue={Boolean(photographer)}><TextInput size="lg" label="촬영자 이름" value={photographer} onChange={setPhotographer} /></FloatingField>
           </FormLayout>
-          <HStack className="export-bar export-controls"><ActionButton label={albumBusy ? '저장 중...' : albumPhotoId ? '앨범에 덮어쓰기' : '앨범에 저장'} variant="secondary" size="lg" isDisabled={!photo || busy || albumBusy} onClick={() => { void saveToAlbum(); }} /><Popover label="저장 형식" placement="above" alignment="end" isEnabled={Boolean(photo) && !busy && !albumBusy} isOpen={exportOpen} onOpenChange={setExportOpen} content={<VStack className="export-formats">{(['jpeg', 'png'] as const).map((format) => <ActionButton key={format} label={format === 'jpeg' ? 'JPG로 저장' : 'PNG로 저장'} variant="ghost" size="lg" onClick={() => { setExportOpen(false); void exportImage(format); }} />)}</VStack>}><ActionButton label={busy ? '저장 중...' : '이미지 저장'} variant="primary" size="lg" isDisabled={!photo || busy || albumBusy} /></Popover></HStack>
+          <HStack className="export-bar export-controls"><ActionButton label={albumBusy ? '저장 중...' : albumPhotoId ? '앨범에 덮어쓰기' : '앨범에 저장'} variant="secondary" size="lg" isDisabled={!photo || busy || albumBusy || albumOpening} onClick={() => { void saveToAlbum(); }} /><Popover label="저장 형식" placement="above" alignment="end" isEnabled={Boolean(photo) && !busy && !albumBusy && !albumOpening} isOpen={exportOpen} onOpenChange={setExportOpen} content={<VStack className="export-formats">{(['jpeg', 'png'] as const).map((format) => <ActionButton key={format} label={format === 'jpeg' ? 'JPG로 저장' : 'PNG로 저장'} variant="ghost" size="lg" onClick={() => { setExportOpen(false); void exportImage(format); }} />)}</VStack>}><ActionButton label={busy ? '저장 중...' : '이미지 저장'} variant="primary" size="lg" isDisabled={!photo || busy || albumBusy || albumOpening} /></Popover></HStack>
         </VStack>
       </Grid>
+      <AlbumGrid disabled={albumBusy || busy || presetsLoading} changes={albumChanges} onChangeHandled={handleAlbumChange} onOpen={requestOpenAlbum} onDeleted={(id) => { if (id === albumPhotoId) { setAlbumPhotoId(null); pendingAlbumId.current = null; savedSnapshot.current = null; } }} />
     </VStack>
-    <PresetsDialog isOpen={presetsOpen} onOpenChange={setPresetsOpen} data={presets} onDataChange={updatePresets} />
+    {saveProgress && <div className="album-save-progress" role="status" aria-live="polite"><ProgressBar label={saveProgress.label} value={saveProgress.percent} hasValueLabel={!saveProgress.done && saveProgress.percent !== undefined} isIndeterminate={saveProgress.percent === undefined} variant={saveProgress.done ? 'success' : 'accent'} /></div>}
+    <AlertDialog isOpen={Boolean(pendingOpenId)} onOpenChange={(open) => { if (!open) decideOpen(false); }} title="사진 열기" description="저장하지 않은 편집 내용이 사라집니다." actionLabel="열기" cancelLabel="취소" onAction={() => decideOpen(true)} />
+    <PresetsDialog isOpen={presetsOpen} onOpenChange={setPresetsOpen} data={presets} loading={presetsLoading} onDataChange={updatePresets} />
   </VStack>;
 }
 
@@ -260,11 +315,21 @@ export default function Home() {
   // 세션 확인 전에 로그인 화면이 잠깐 비치지 않도록 확인이 끝날 때까지 아무것도 그리지 않는다
   const [checked, setChecked] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
+  const [demo, setDemo] = useState<{ component: ComponentType<{ count: number }>; count: number } | null>(null);
+
+  useEffect(() => {
+    if (process.env.NODE_ENV !== 'production') {
+      const count = Number(new URLSearchParams(window.location.search).get('mosaicDemo'));
+      if (Number.isInteger(count) && count > 0) {
+        void import('@/components/MosaicDemo').then(({ default: component }) => setDemo({ component, count: Math.min(count, 100) }));
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     const { data: { subscription } } = createClient().auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') { controller.abort(); setAuthenticated(false); setChecked(true); }
+      if (event === 'SIGNED_OUT') { controller.abort(); abortPendingUploads(); clearLogoCache(); setAuthenticated(false); setChecked(true); }
     });
     async function checkSession() {
       try {
@@ -299,7 +364,8 @@ export default function Home() {
     } catch { setAuthMessage('로그인하지 못했습니다. 다시 시도해 주세요.'); }
   }
 
-  if (authenticated) return <Editor onSignOut={() => { setAuthenticated(false); setChecked(true); setAuthMessage(''); }} />;
+  if (demo) { const Demo = demo.component; return <Demo count={demo.count} />; }
+  if (authenticated) return <Editor onSignOut={() => { clearLogoCache(); setAuthenticated(false); setChecked(true); setAuthMessage(''); }} />;
   if (!checked) return null;
   return <VStack as="main" className="login-screen">
     <Heading level={1} className="wordmark">filmstrip.</Heading>

@@ -89,7 +89,7 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .preset-drawer { --color-overlay: var(--preset-drawer-overlay); }
 .preset-modal-body { min-height: 0; overflow: hidden; padding: 8px 4px 8px; }
 .preset-columns { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(24px, 4vw, 52px); min-height: 0; }
-.preset-list { min-width: 0; min-height: 0; }
+.preset-list { min-width: 0; min-height: 220px; }
 .preset-items-scroll { max-height: max(60px, calc(90dvh - 150px)); min-height: 0; scrollbar-gutter: stable; }
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .preset-items { margin-top: 12px; display: flex; gap: 8px; }
@@ -118,6 +118,27 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .confirmation { padding: 16px 0; }
 .file-picker-control { display: none; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); border: 0; }
+.preset-skeletons { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }
+.album-section { margin-top: 64px; min-width: 0; }
+.album-pages { display: flex; flex-direction: column; gap: 16px; }
+.collage-grid { position: relative; width: 100%; min-width: 0; }
+.collage-photo { position: absolute; overflow: hidden; }
+.album-image { display: block; width: 100%; height: auto; }
+.album-image-pending { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+.album-skeleton { position: absolute; inset: 0; z-index: 1; }
+.album-actions { position: absolute; z-index: 2; inset: auto 0 0; display: flex; flex-wrap: wrap; justify-content: end; gap: 2px; padding: 2px; background: linear-gradient(transparent, #0009); }
+.album-more, .album-more-skeleton { margin-top: 16px; }
+.album-more { display: flex; justify-content: center; }
+.album-save-progress { position: fixed; z-index: 50; right: 20px; bottom: 20px; width: min(330px, calc(100vw - 40px)); padding: 14px 16px; background: var(--color-background-body); border: 1px solid var(--color-border-emphasized); box-shadow: 0 4px 20px #0002; }
+.album-transfer-progress { position: fixed; z-index: 50; left: 20px; bottom: 20px; width: min(330px, calc(100vw - 40px)); padding: 14px 16px; background: var(--color-background-body); border: 1px solid var(--color-border-emphasized); box-shadow: 0 4px 20px #0002; }
+.album-share-ready { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.album-share-ready > span { flex: 1 1 100%; }
+@media (hover: hover) and (pointer: fine) {
+  .album-actions { opacity: 0; transition: opacity 120ms ease; }
+  .collage-photo:hover .album-actions, .collage-photo:focus-within .album-actions { opacity: 1; }
+}
+@media (max-width: 767px) { .album-more-skeleton { margin-top: 8px; } .album-pages { gap: 8px; } }
+@media (max-width: 740px) { .album-transfer-progress { bottom: 125px; } }
 @media (max-width: 900px) {
   .editor-grid { grid-template-columns: 1fr; }
   .form-stack { grid-template-columns: 1fr 1fr; }

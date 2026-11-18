@@ -32,6 +32,7 @@ interface PhotoRow {
   original_height: number;
   original_mime: string;
   original_bytes: number;
+  original_filename: string | null;
   rendered_key: string;
   rendered_width: number;
   rendered_height: number;
@@ -110,7 +111,7 @@ export async function loadAlbumPhoto(id: string): Promise<{ id: string; image: H
   const image = await loadImage(original);
   const extension = photo.original_mime === 'image/png' ? 'png' : photo.original_mime === 'image/webp' ? 'webp' : 'jpg';
   return {
-    id: photo.id, image, original, name: `photo-${photo.id}.${extension}`,
+    id: photo.id, image, original, name: photo.original_filename || `photo-${photo.id}.${extension}`,
     inputs: {
       date: photo.taken_on ?? '',
       cameraId: photo.camera_id && cameras.data.some((camera: { id: string }) => camera.id === photo.camera_id) ? photo.camera_id : 'none',
@@ -124,11 +125,14 @@ interface SaveAlbumPhoto {
   id: string | null;
   newId?: string;
   original: Blob;
+  originalFilename?: string;
   originalWidth: number;
   originalHeight: number;
   images: RenderedAlbumImages;
   inputs: AlbumInputs;
 }
+
+export interface AlbumSaveProgress { stage: 'original' | 'rendered' | 'thumbnail' | 'database'; percent?: number }
 
 async function cleanupAfterFailure(client: Client, id: string, pendingKeys: string[], writeAttempted: boolean, writeRejected: boolean): Promise<PhotoRow | null> {
   if (!pendingKeys.length) return null;
@@ -142,7 +146,7 @@ async function cleanupAfterFailure(client: Client, id: string, pendingKeys: stri
   } catch { return null; }
 }
 
-export async function saveAlbumPhoto(input: SaveAlbumPhoto): Promise<{ id: string; cleanupFailed: boolean }> {
+export async function saveAlbumPhoto(input: SaveAlbumPhoto, onProgress?: (progress: AlbumSaveProgress) => void): Promise<{ id: string; cleanupFailed: boolean }> {
   const client = createClient();
   const id = input.id ?? input.newId ?? crypto.randomUUID();
   const previous = input.id || input.newId ? await readPhoto(client, id) : null;
@@ -153,9 +157,15 @@ export async function saveAlbumPhoto(input: SaveAlbumPhoto): Promise<{ id: strin
   let renderedKey = '';
   let thumbnailKey = '';
   try {
-    const originalKey = previous?.original_key ?? await uploadObject('original', input.original, pendingKeys);
-    renderedKey = await uploadObject('rendered', input.images.rendered, pendingKeys);
-    thumbnailKey = await uploadObject('thumbnail', input.images.thumbnail, pendingKeys);
+    let originalKey = previous?.original_key;
+    if (!originalKey) {
+      onProgress?.({ stage: 'original', percent: 0 });
+      originalKey = await uploadObject('original', input.original, pendingKeys, (percent) => onProgress?.({ stage: 'original', percent }));
+    }
+    onProgress?.({ stage: 'rendered', percent: 0 });
+    renderedKey = await uploadObject('rendered', input.images.rendered, pendingKeys, (percent) => onProgress?.({ stage: 'rendered', percent }));
+    onProgress?.({ stage: 'thumbnail', percent: 0 });
+    thumbnailKey = await uploadObject('thumbnail', input.images.thumbnail, pendingKeys, (percent) => onProgress?.({ stage: 'thumbnail', percent }));
     const changes = {
       taken_on: input.inputs.date || null,
       camera_id: input.inputs.cameraId === 'none' ? null : input.inputs.cameraId,
@@ -165,10 +175,11 @@ export async function saveAlbumPhoto(input: SaveAlbumPhoto): Promise<{ id: strin
       rendered_key: renderedKey, rendered_width: input.images.renderedWidth, rendered_height: input.images.renderedHeight, rendered_format: 'jpeg',
       thumbnail_key: thumbnailKey, thumbnail_width: input.images.thumbnailWidth, thumbnail_height: input.images.thumbnailHeight,
     };
+    onProgress?.({ stage: 'database' });
     writeAttempted = true;
     const result = previous
       ? await client.from('photos').update(changes).eq('id', id).select('id').single()
-      : await client.from('photos').insert({ ...changes, id, original_key: originalKey, original_width: input.originalWidth, original_height: input.originalHeight, original_mime: input.original.type, original_bytes: input.original.size }).select('id').single();
+      : await client.from('photos').insert({ ...changes, id, original_key: originalKey, original_width: input.originalWidth, original_height: input.originalHeight, original_mime: input.original.type, original_bytes: input.original.size, original_filename: input.originalFilename ?? null }).select('id').single();
     if (result.error) {
       // Transport failures and gateway timeouts can precede a late DB commit.
       writeRejected = result.status >= 400 && result.status < 500 && result.status !== 408 && result.status !== 429;

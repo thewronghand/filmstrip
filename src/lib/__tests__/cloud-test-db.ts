@@ -9,6 +9,7 @@ export class CloudTestDb {
   events: { table: Table; action: Action }[] = [];
   fault: Fault | null = null;
   faults: Fault[] = [];
+  readGate?: Promise<void>;
   from(table: Table) { return new Query(this, table); }
 }
 
@@ -16,6 +17,8 @@ class Query implements PromiseLike<Result> {
   private action: Action = 'select';
   private input: Row | Row[] = {};
   private filters: ((row: Row) => boolean)[] = [];
+  private orders: { field: string; ascending: boolean }[] = [];
+  private bounds: [number, number] | null = null;
   constructor(private db: CloudTestDb, private table: Table) {}
   select() { return this; }
   insert(input: Row | Row[]) { this.action = 'insert'; this.input = input; return this; }
@@ -24,6 +27,8 @@ class Query implements PromiseLike<Result> {
   delete() { this.action = 'delete'; return this; }
   eq(field: string, value: unknown) { this.filters.push((row) => row[field] === value); return this; }
   in(field: string, values: unknown[]) { this.filters.push((row) => values.includes(row[field])); return this; }
+  order(field: string, options: { ascending: boolean }) { this.orders.push({ field, ascending: options.ascending }); return this; }
+  range(start: number, end: number) { this.bounds = [start, end]; return this; }
   private execute(single: 'none' | 'single' | 'maybe' = 'none'): Result {
     const { db, table, action } = this;
     db.events.push({ table, action });
@@ -33,6 +38,14 @@ class Query implements PromiseLike<Result> {
     if (fault && !fault.afterWrite) return { data: null, error: new Error(fault.message), status: fault.status ?? 400 };
     const matching = (row: Row) => this.filters.every((filter) => filter(row));
     let result = db.rows[table].filter(matching);
+    if (action === 'select' && this.orders.length) result.sort((a, b) => {
+      for (const order of this.orders) {
+        const comparison = String(a[order.field] ?? '').localeCompare(String(b[order.field] ?? ''));
+        if (comparison) return order.ascending ? comparison : -comparison;
+      }
+      return 0;
+    });
+    if (action === 'select' && this.bounds) result = result.slice(this.bounds[0], this.bounds[1] + 1);
     if (action === 'insert' || action === 'upsert') {
       const input = Array.isArray(this.input) ? this.input : [this.input];
       result = input.map((row) => {
@@ -53,6 +66,6 @@ class Query implements PromiseLike<Result> {
   maybeSingle() { return Promise.resolve(this.execute('maybe')); }
   single() { return Promise.resolve(this.execute('single')); }
   then<TResult1 = Result, TResult2 = never>(onfulfilled?: ((value: Result) => TResult1 | PromiseLike<TResult1>) | null, onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null): PromiseLike<TResult1 | TResult2> {
-    return Promise.resolve(this.execute()).then(onfulfilled, onrejected);
+    return Promise.resolve(this.action === 'select' ? this.db.readGate : undefined).then(() => this.execute()).then(onfulfilled, onrejected);
   }
 }

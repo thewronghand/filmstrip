@@ -1,0 +1,146 @@
+import { downloadBlob } from '@/lib/download';
+import type { AlbumInputs } from '@/lib/album';
+import { deleteObjectBatches } from '@/lib/storage-objects';
+import { requestDownloadUrls } from '@/lib/storage';
+import type { FrameSlots } from '@/lib/slots';
+import { createClient } from '@/lib/supabase/browser';
+
+export const ALBUM_PAGE_SIZE = 30;
+export interface AlbumItem {
+  id: string;
+  updated_at: string;
+  original_key: string;
+  rendered_key: string;
+  thumbnail_key: string;
+  thumbnail_width: number;
+  thumbnail_height: number;
+  original_filename: string | null;
+  taken_on?: string | null;
+}
+
+const ALBUM_COLUMNS = 'id,updated_at,taken_on,original_key,rendered_key,thumbnail_key,thumbnail_width,thumbnail_height,original_filename';
+export async function readAlbumPage(offset: number): Promise<AlbumItem[]> {
+  const { data, error } = await createClient().from('photos')
+    .select(ALBUM_COLUMNS)
+    .order('updated_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + ALBUM_PAGE_SIZE - 1);
+  if (error) throw error;
+  return data as AlbumItem[];
+}
+
+export async function readAlbumItem(id: string): Promise<AlbumItem> {
+  const { data, error } = await createClient().from('photos').select(ALBUM_COLUMNS).eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error('앨범 사진을 찾을 수 없습니다.');
+  return data as AlbumItem;
+}
+
+export interface AlbumChange { id: string; kind: 'insert' | 'update'; sequence: number }
+export interface AlbumPage { id: number; items: AlbumItem[] }
+export interface AlbumPages { pages: AlbumPage[]; nextPageId: number; offset: number; hasMore: boolean; loading: boolean }
+export type AlbumPagesAction =
+  | { type: 'loaded'; items: AlbumItem[] }
+  | { type: 'more'; items: AlbumItem[] }
+  | { type: 'saved'; item: AlbumItem; kind: 'insert' | 'update' }
+  | { type: 'deleted'; id: string }
+  | { type: 'load-failed' };
+export const initialAlbumPages: AlbumPages = { pages: [], nextPageId: 0, offset: 0, hasMore: false, loading: true };
+
+export function reduceAlbumPages(state: AlbumPages, action: AlbumPagesAction): AlbumPages {
+  if (action.type === 'load-failed') return { ...state, loading: false };
+  if (action.type === 'loaded') return { pages: action.items.length ? [{ id: state.nextPageId, items: action.items }] : [], nextPageId: state.nextPageId + (action.items.length ? 1 : 0), offset: action.items.length, hasMore: action.items.length === ALBUM_PAGE_SIZE, loading: false };
+  if (action.type === 'more') {
+    const seen = new Set(state.pages.flatMap((page) => page.items.map((item) => item.id)));
+    const added = action.items.filter((item) => { if (seen.has(item.id)) return false; seen.add(item.id); return true; });
+    return { ...state, pages: added.length ? [...state.pages, { id: state.nextPageId, items: added }] : state.pages, nextPageId: state.nextPageId + (added.length ? 1 : 0), offset: state.offset + action.items.length, hasMore: action.items.length === ALBUM_PAGE_SIZE };
+  }
+  if (action.type === 'deleted') {
+    const exists = state.pages.some((page) => page.items.some((item) => item.id === action.id));
+    return { ...state, pages: state.pages.map((page) => page.items.some((item) => item.id === action.id) ? { ...page, items: page.items.filter((item) => item.id !== action.id) } : page).filter((page) => page.items.length), offset: Math.max(0, state.offset - (exists ? 1 : 0)) };
+  }
+  const exists = state.pages.some((page) => page.items.some((item) => item.id === action.item.id));
+  if (action.kind === 'update') {
+    return { ...state, pages: state.pages.map((page) => page.items.some((item) => item.id === action.item.id) ? { ...page, items: page.items.map((item) => item.id === action.item.id ? action.item : item) } : page) };
+  }
+  const pages = state.pages.map((page) => page.items.some((item) => item.id === action.item.id) ? { ...page, items: page.items.filter((item) => item.id !== action.item.id) } : page);
+  const createPage = !pages.length;
+  if (createPage) pages.push({ id: state.nextPageId, items: [] });
+  pages[0] = { ...pages[0], items: [action.item, ...pages[0].items] };
+  return { ...state, pages: pages.filter((page) => page.items.length), nextPageId: state.nextPageId + (createPage ? 1 : 0), offset: state.offset + (exists ? 0 : 1) };
+}
+
+export function albumPhotoLabel(item: AlbumItem): string {
+  return item.original_filename?.trim() || item.taken_on || item.updated_at.slice(0, 10) || item.id;
+}
+
+export function thumbnailKeysToRequest(keys: string[], cached: Record<string, string>, pending: Set<string>, renew: boolean): string[] {
+  return [...new Set(keys)].filter((key) => !pending.has(key) && (renew || !cached[key]));
+}
+
+export interface EditorSnapshot { original: Blob; inputs: string }
+export function editorSnapshot(original: Blob, inputs: AlbumInputs, slots: FrameSlots): EditorSnapshot {
+  const { date, cameraId, filmId, iso, aperture, shutter, photographer, overrides } = inputs;
+  const logo = overrides.logo;
+  const renderedLogo = slots.logo;
+  return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, logo?.kind, logo?.kind === 'source' ? logo.source : logo?.kind === 'text' ? logo.text : null, slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, renderedLogo]) };
+}
+export function hasUnsavedEdits(current: EditorSnapshot | null, saved: EditorSnapshot | null): boolean {
+  return Boolean(current && (!saved || current.original !== saved.original || current.inputs !== saved.inputs));
+}
+
+export async function deleteAlbumPhoto(id: string): Promise<void> {
+  const client = createClient();
+  const { data, error } = await client.from('photos').select('id,original_key,rendered_key,thumbnail_key').eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error('앨범 사진을 찾을 수 없습니다.');
+  const item = data as Pick<AlbumItem, 'id' | 'original_key' | 'rendered_key' | 'thumbnail_key'>;
+  // 객체 삭제가 끝날 때까지 재시도에 필요한 행과 키를 보존한다.
+  await deleteObjectBatches([item.original_key, item.rendered_key, item.thumbnail_key]);
+  const result = await client.from('photos').delete().eq('id', id).eq('original_key', item.original_key).eq('rendered_key', item.rendered_key).eq('thumbnail_key', item.thumbnail_key).select('id').maybeSingle();
+  if (result.error) throw result.error;
+  if (!result.data) throw new Error('사진이 변경되어 삭제를 완료하지 못했습니다.');
+}
+
+export function renderedFilename(item: Pick<AlbumItem, 'id' | 'original_filename'>): string {
+  const source = (item.original_filename || `photo-${item.id}`).replace(/[\u0000-\u001f\u007f/\\]/g, '_').trim();
+  const basename = source.replace(/\.[^.]+$/, '').trim() || `photo-${item.id}`;
+  return `${Array.from(basename).slice(0, 90).join('')}-filmstrip.jpg`;
+}
+
+export function isMobileShareDevice(userAgent: string, platform: string, maxTouchPoints: number): boolean {
+  return /Android|iPhone|iPad|iPod/i.test(userAgent) || (platform === 'MacIntel' && maxTouchPoints > 1);
+}
+
+export interface PreparedShare { kind: 'share'; photoId: string; file: File; filename: string }
+export type AlbumExportPreparation = PreparedShare | { kind: 'downloaded' };
+
+export async function prepareAlbumExport(item: AlbumItem, signal?: AbortSignal): Promise<AlbumExportPreparation> {
+  const filename = renderedFilename(item);
+  const { urls } = await requestDownloadUrls([item.rendered_key], filename);
+  if (signal?.aborted) throw new DOMException('취소되었습니다.', 'AbortError');
+  const url = urls.find((entry) => entry.key === item.rendered_key)?.url;
+  if (!url) throw new Error('이미지 주소를 불러오지 못했습니다.');
+  const response = await fetch(url, { cache: 'no-store', signal });
+  if (!response.ok) throw new Error('이미지를 불러오지 못했습니다.');
+  const blob = await response.blob();
+  if (signal?.aborted) throw new DOMException('취소되었습니다.', 'AbortError');
+  const file = new File([blob], filename, { type: 'image/jpeg' });
+  let canShare = false;
+  if (isMobileShareDevice(navigator.userAgent, navigator.platform, navigator.maxTouchPoints) && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
+    try { canShare = navigator.canShare({ files: [file] }); } catch { /* 파일 공유를 지원하지 않으면 다운로드한다. */ }
+  }
+  if (canShare) return { kind: 'share', photoId: item.id, file, filename };
+  downloadBlob(blob, filename);
+  return { kind: 'downloaded' };
+}
+
+export function sharePreparedPhoto(prepared: PreparedShare): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  function fallback(error: unknown): 'downloaded' | 'cancelled' {
+    if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return 'cancelled';
+    downloadBlob(prepared.file, prepared.filename);
+    return 'downloaded';
+  }
+  try {
+    // 클릭 처리 중 동기적으로 호출해 브라우저의 사용자 제스처를 유지한다.
+    return navigator.share({ files: [prepared.file] }).then(() => 'shared' as const, fallback);
+  } catch (error) { return Promise.resolve(fallback(error)); }
+}

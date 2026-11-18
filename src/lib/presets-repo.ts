@@ -1,12 +1,16 @@
 import { loadImage } from '@/lib/download';
 import type { Camera, Film, PresetData, StoredLogo } from '@/lib/models';
 import { cameraFromRow, cameraToRow, filmFromRow, filmToRow, logoFromRow, logoToRow, type CameraRow, type FilmRow, type LogoRow } from '@/lib/preset-mapping';
-import { deleteObjectBatches, downloadObjects, uploadObject } from '@/lib/storage-objects';
+import { deleteObjectBatches, downloadObjectsPartial, uploadObject } from '@/lib/storage-objects';
 import { createClient } from '@/lib/supabase/browser';
 
 type Client = ReturnType<typeof createClient>;
 interface PresetRows { cameras: CameraRow[]; films: FilmRow[]; logos: LogoRow[] }
 const logoCache = new Map<string, Blob>();
+let cacheGeneration = 0;
+export function clearLogoCache(): void { cacheGeneration++; logoCache.clear(); }
+export interface RestoreProgress { stage: 'upload' | 'save'; completed: number; total: number; percent: number }
+export interface PresetReadResult extends PresetData { failedLogoIds: string[] }
 function definitelyRejected(status: number): boolean { return status >= 400 && status < 500 && status !== 408 && status !== 429; }
 
 async function readRows(client: Client): Promise<PresetRows> {
@@ -25,28 +29,38 @@ function referencedLogoIds(rows: Pick<PresetRows, 'cameras' | 'films'>): Set<str
   return new Set([...rows.cameras, ...rows.films].flatMap((row) => row.logo_id ? [row.logo_id] : []));
 }
 
-export async function readPresets(): Promise<PresetData> {
+export async function readPresets(): Promise<PresetReadResult> {
+  const generation = cacheGeneration;
   const rows = await readRows(createClient());
   const referenced = referencedLogoIds(rows);
   const logos = rows.logos.filter((logo) => referenced.has(logo.id));
   const missingKeys = logos.map((logo) => logo.storage_key).filter((key) => !logoCache.has(key));
-  const downloaded = await downloadObjects(missingKeys);
-  for (const [key, blob] of downloaded) logoCache.set(key, blob);
+  const downloaded = await downloadObjectsPartial(missingKeys);
+  if (generation === cacheGeneration) for (const [key, blob] of downloaded) logoCache.set(key, blob);
+  const availableLogos = logos.flatMap((row) => {
+    const blob = logoCache.get(row.storage_key);
+    return blob ? [logoFromRow(row, blob.type === row.mime ? blob : blob.slice(0, blob.size, row.mime))] : [];
+  });
+  const availableIds = new Set(availableLogos.map((logo) => logo.id));
   return {
     cameras: rows.cameras.map(cameraFromRow),
     films: rows.films.map(filmFromRow),
-    logos: logos.map((row) => {
-      const blob = logoCache.get(row.storage_key);
-      if (!blob) throw new Error('로고를 불러오지 못했습니다.');
-      return logoFromRow(row, blob.type === row.mime ? blob : blob.slice(0, blob.size, row.mime));
-    }),
+    logos: availableLogos,
+    failedLogoIds: [...referenced].filter((id) => !availableIds.has(id)),
   };
 }
 
-async function stageLogo(logo: StoredLogo, pendingKeys: string[]): Promise<LogoRow> {
+export function selectedLogoOrThrow(logoId: string | undefined, data: PresetData, failedLogoIds: string[]): StoredLogo | undefined {
+  if (!logoId) return undefined;
+  const logo = data.logos.find((item) => item.id === logoId);
+  if (!logo || failedLogoIds.includes(logoId)) throw new Error('로고를 불러오지 못했습니다. 새로고침해 주세요.');
+  return logo;
+}
+
+async function stageLogo(logo: StoredLogo, pendingKeys: string[], onProgress?: (percent: number) => void): Promise<LogoRow> {
   const image = await loadImage(logo.blob);
   if (!image.naturalWidth || !image.naturalHeight) throw new Error('로고 크기를 읽을 수 없습니다.');
-  const key = await uploadObject('logo', logo.blob, pendingKeys);
+  const key = await uploadObject('logo', logo.blob, pendingKeys, onProgress);
   return logoToRow(logo, key, image.naturalWidth, image.naturalHeight);
 }
 
@@ -79,10 +93,11 @@ async function cleanupFailedUploads(client: Client, keys: string[]): Promise<voi
   } catch { /* Keep the original error and retain keys whose ownership is uncertain. */ }
 }
 
-export async function savePreset(store: 'cameras', value: Camera, logo?: StoredLogo): Promise<void>;
-export async function savePreset(store: 'films', value: Film, logo?: StoredLogo): Promise<void>;
-export async function savePreset(store: 'cameras' | 'films', value: Camera | Film, logo?: StoredLogo): Promise<void> {
+export async function savePreset(store: 'cameras', value: Camera, logo?: StoredLogo): Promise<{ cleanupFailed: boolean }>;
+export async function savePreset(store: 'films', value: Film, logo?: StoredLogo): Promise<{ cleanupFailed: boolean }>;
+export async function savePreset(store: 'cameras' | 'films', value: Camera | Film, logo?: StoredLogo): Promise<{ cleanupFailed: boolean }> {
   const client = createClient();
+  const generation = cacheGeneration;
   const before = await readRows(client);
   const existingLogo = logo && before.logos.find((row) => row.id === logo.id);
   if (logo && (logo.id !== value.logoId || (existingLogo && logoCache.get(existingLogo.storage_key) !== logo.blob))) throw new Error('선택한 로고가 올바르지 않습니다.');
@@ -94,7 +109,7 @@ export async function savePreset(store: 'cameras' | 'films', value: Camera | Fil
   try {
     if (logo && !existingLogo) {
       const row = await stageLogo(logo, pendingKeys);
-      logoCache.set(row.storage_key, logo.blob);
+      if (generation === cacheGeneration) logoCache.set(row.storage_key, logo.blob);
       logoWriteAttempted = true;
       const result = await client.from('logos').insert(row);
       if (result.error) { writeRejected = definitelyRejected(result.status); throw result.error; }
@@ -107,10 +122,11 @@ export async function savePreset(store: 'cameras' | 'films', value: Camera | Fil
       if (result.error) { writeRejected = definitelyRejected(result.status); throw result.error; }
     } else throw new Error('프리셋 종류가 올바르지 않습니다.');
     presetSaved = true;
-    await removeUnreferencedLogos(client);
+    try { await removeUnreferencedLogos(client); return { cleanupFailed: false }; }
+    catch { return { cleanupFailed: true }; }
   } catch (error) {
     if (!presetSaved) {
-      if (!logoWriteAttempted) { try { await deleteObjectBatches(pendingKeys); } catch { /* Preserve the original error. */ } }
+      if (!logoWriteAttempted) { try { await deleteObjectBatches(pendingKeys); } catch { /* 원래 오류를 유지한다. */ } }
       else if (writeRejected) await cleanupFailedUploads(client, pendingKeys);
     }
     throw error;
@@ -131,22 +147,40 @@ async function removeRows(client: Client, table: 'cameras' | 'films', ids: strin
   }
 }
 
-export async function replacePresets(data: PresetData): Promise<void> {
+async function cleanupReplacedKeys(client: Client, before: PresetRows, replacedIds: Set<string>): Promise<void> {
+  const currentKeys = new Set((await readRows(client)).logos.map((logo) => logo.storage_key));
+  const oldKeys = before.logos.filter((logo) => replacedIds.has(logo.id) && !currentKeys.has(logo.storage_key)).map((logo) => logo.storage_key);
+  await deleteObjectBatches(oldKeys);
+  for (const key of oldKeys) logoCache.delete(key);
+}
+
+export async function replacePresets(data: PresetData, onProgress?: (progress: RestoreProgress) => void): Promise<void> {
   const client = createClient();
+  const generation = cacheGeneration;
   const before = await readRows(client);
   const referenced = new Set([...data.cameras, ...data.films].flatMap((preset) => preset.logoId ? [preset.logoId] : []));
   if ([...referenced].some((id) => !data.logos.some((logo) => logo.id === id))) throw new Error('참조하는 로고가 백업에 없습니다.');
   const pendingKeys: string[] = [];
   let logoWriteAttempted = false;
   let writeRejected = false;
+  const replacedIds = new Set<string>();
   try {
     const staged: { row: LogoRow; logo: StoredLogo }[] = [];
-    for (const logo of data.logos.filter((item) => referenced.has(item.id))) staged.push({ row: await stageLogo(logo, pendingKeys), logo });
+    const logos = data.logos.filter((item) => referenced.has(item.id));
+    for (const logo of logos) {
+      const completed = staged.length;
+      onProgress?.({ stage: 'upload', completed, total: logos.length, percent: 0 });
+      const row = await stageLogo(logo, pendingKeys, (percent) => onProgress?.({ stage: 'upload', completed, total: logos.length, percent }));
+      staged.push({ row, logo });
+      onProgress?.({ stage: 'upload', completed: staged.length, total: logos.length, percent: 0 });
+    }
+    onProgress?.({ stage: 'save', completed: logos.length, total: logos.length, percent: 0 });
     if (staged.length) {
       logoWriteAttempted = true;
+      for (const { row } of staged) replacedIds.add(row.id);
       const result = await client.from('logos').upsert(staged.map(({ row }) => row), { onConflict: 'user_id,id', defaultToNull: false });
       if (result.error) { writeRejected = definitelyRejected(result.status); throw result.error; }
-      for (const { row, logo } of staged) logoCache.set(row.storage_key, logo.blob);
+      if (generation === cacheGeneration) for (const { row, logo } of staged) logoCache.set(row.storage_key, logo.blob);
     }
     if (data.cameras.length) {
       const result = await client.from('cameras').upsert(data.cameras.map(cameraToRow), { onConflict: 'user_id,id', defaultToNull: false });
@@ -162,13 +196,10 @@ export async function replacePresets(data: PresetData): Promise<void> {
     await removeRows(client, 'cameras', before.cameras.filter(({ id }) => !cameraIds.has(id)).map(({ id }) => id));
     await removeRows(client, 'films', before.films.filter(({ id }) => !filmIds.has(id)).map(({ id }) => id));
     await removeUnreferencedLogos(client);
-    const replacedIds = new Set(staged.map(({ row }) => row.id));
-    const currentKeys = new Set((await readRows(client)).logos.map((logo) => logo.storage_key));
-    const oldKeys = before.logos.filter((logo) => replacedIds.has(logo.id) && !currentKeys.has(logo.storage_key)).map((logo) => logo.storage_key);
-    await deleteObjectBatches(oldKeys);
-    for (const key of oldKeys) logoCache.delete(key);
+    await cleanupReplacedKeys(client, before, replacedIds);
   } catch (error) {
-    if (!logoWriteAttempted) { try { await deleteObjectBatches(pendingKeys); } catch { /* Preserve the original error. */ } }
+    if (logoWriteAttempted) { try { await cleanupReplacedKeys(client, before, replacedIds); } catch { /* 원래 오류를 유지한다. */ } }
+    if (!logoWriteAttempted) { try { await deleteObjectBatches(pendingKeys); } catch { /* 원래 오류를 유지한다. */ } }
     else if (writeRejected) await cleanupFailedUploads(client, pendingKeys);
     throw error;
   }

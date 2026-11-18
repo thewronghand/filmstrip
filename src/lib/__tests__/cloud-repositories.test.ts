@@ -4,15 +4,17 @@ import type { PresetData, StoredLogo } from '@/lib/models';
 
 const mocks = vi.hoisted(() => ({
   db: null as unknown as import('@/lib/__tests__/cloud-test-db').CloudTestDb,
-  upload: vi.fn(), put: vi.fn(), urls: vi.fn(), remove: vi.fn(), loadImage: vi.fn(),
+  upload: vi.fn(), put: vi.fn(), urls: vi.fn(), remove: vi.fn(), loadImage: vi.fn(), download: vi.fn(),
 }));
 vi.mock('@/lib/supabase/browser', () => ({ createClient: () => mocks.db }));
-vi.mock('@/lib/download', () => ({ loadImage: mocks.loadImage }));
+vi.mock('@/lib/download', () => ({ loadImage: mocks.loadImage, downloadBlob: mocks.download }));
 vi.mock('@/lib/storage', () => ({ requestUpload: mocks.upload, putToR2: mocks.put, requestDownloadUrls: mocks.urls, deleteObjects: mocks.remove }));
 
 import { loadAlbumPhoto, saveAlbumPhoto, type AlbumInputs, type RenderedAlbumImages } from '@/lib/album';
+import { albumPhotoLabel, deleteAlbumPhoto, editorSnapshot, hasUnsavedEdits, initialAlbumPages, isMobileShareDevice, prepareAlbumExport, readAlbumPage, reduceAlbumPages, renderedFilename, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumItem } from '@/lib/album-gallery';
+import { deriveSlots } from '@/lib/slots';
 import { cameraFromRow, cameraToRow, filmFromRow, filmToRow, logoFromRow, logoToRow } from '@/lib/preset-mapping';
-import { deletePreset, readPresets, replacePresets, savePreset } from '@/lib/presets-repo';
+import { clearLogoCache, deletePreset, readPresets, replacePresets, savePreset, selectedLogoOrThrow } from '@/lib/presets-repo';
 
 let files: Map<string, Blob>;
 let counter = 0;
@@ -23,8 +25,9 @@ const original = new Blob(['original bytes'], { type: 'image/png' });
 
 beforeEach(() => {
   mocks.db = new CloudTestDb();
+  clearLogoCache();
   files = new Map();
-  for (const mock of [mocks.upload, mocks.put, mocks.urls, mocks.remove, mocks.loadImage]) mock.mockReset();
+  for (const mock of [mocks.upload, mocks.put, mocks.urls, mocks.remove, mocks.loadImage, mocks.download]) mock.mockReset();
   mocks.upload.mockImplementation(async (kind: string) => {
     const key = `user/${kind}/test-${++counter}`;
     return { key, url: `https://storage.test/upload/${encodeURIComponent(key)}`, expiresIn: 300 };
@@ -55,7 +58,7 @@ describe('preset row mapping', () => {
 
 describe('cloud presets', () => {
   it('starts empty and retains a shared logo until the last reference is removed', async () => {
-    expect(await readPresets()).toEqual({ cameras: [], films: [], logos: [] });
+    expect(await readPresets()).toEqual({ cameras: [], films: [], logos: [], failedLogoIds: [] });
     await savePreset('cameras', { id: 'cam', brand: 'Brand', model: 'Model', lens: '', logoId: 'shared' }, logo('shared'));
     await savePreset('films', { id: 'film', brand: 'Brand', name: 'Film', iso: 200, logoId: 'shared' });
     expect((await readPresets()).logos[0].blob.type).toBe('image/png');
@@ -88,6 +91,93 @@ describe('cloud presets', () => {
     expect(mocks.urls.mock.calls.map((call) => (call[0] as string[]).length)).toEqual([100, 1]);
     await readPresets();
     expect(mocks.urls).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns presets and the available logo when another logo fetch fails', async () => {
+    for (const id of ['good', 'missing']) {
+      const key = `user/logo/${id}`;
+      mocks.db.rows.logos.push({ id, storage_key: key, mime: 'image/png', bytes: 1, width: 1, height: 1, source_url: '', title: id });
+      mocks.db.rows.cameras.push({ id, brand: 'B', model: id, lens: '', logo_id: id });
+    }
+    files.set('user/logo/good', new Blob(['x'], { type: 'image/png' }));
+    const data = await readPresets();
+    expect(data.cameras.map((camera) => camera.id)).toEqual(['good', 'missing']);
+    expect(data.logos.map((item) => item.id)).toEqual(['good']);
+    expect(data.failedLogoIds).toEqual(['missing']);
+    expect(() => selectedLogoOrThrow('missing', data, data.failedLogoIds)).toThrow('로고를 불러오지 못했습니다. 새로고침해 주세요.');
+    expect(selectedLogoOrThrow('good', data, data.failedLogoIds)?.id).toBe('good');
+    expect(selectedLogoOrThrow(undefined, data, data.failedLogoIds)).toBeUndefined();
+    await readPresets();
+    expect(mocks.urls.mock.calls.map((call) => call[0])).toEqual([['user/logo/good', 'user/logo/missing'], ['user/logo/missing']]);
+    clearLogoCache();
+    await readPresets();
+    expect(mocks.urls.mock.calls[2][0]).toEqual(['user/logo/good', 'user/logo/missing']);
+  });
+
+  it.each([401, 403])('does not retry each logo when the batch is denied with %i', async (status) => {
+    for (const id of ['one', 'two']) {
+      mocks.db.rows.logos.push({ id, storage_key: `user/logo/${id}`, mime: 'image/png', bytes: 1, width: 1, height: 1, source_url: '', title: id });
+      mocks.db.rows.cameras.push({ id, brand: 'B', model: id, lens: '', logo_id: id });
+    }
+    mocks.urls.mockRejectedValueOnce(Object.assign(new Error('denied'), { status }));
+    await expect(readPresets()).rejects.toThrow('denied');
+    expect(mocks.urls).toHaveBeenCalledTimes(1);
+  });
+
+  it('still retries individual logos when a batch fails for another reason', async () => {
+    for (const id of ['one', 'two']) {
+      const key = `user/logo/${id}`;
+      mocks.db.rows.logos.push({ id, storage_key: key, mime: 'image/png', bytes: 1, width: 1, height: 1, source_url: '', title: id });
+      mocks.db.rows.cameras.push({ id, brand: 'B', model: id, lens: '', logo_id: id });
+      files.set(key, new Blob(['x'], { type: 'image/png' }));
+    }
+    mocks.urls.mockRejectedValueOnce(Object.assign(new Error('temporary'), { status: 500 }));
+    expect((await readPresets()).logos).toHaveLength(2);
+    expect(mocks.urls.mock.calls.map((call) => (call[0] as string[]).length)).toEqual([2, 1, 1]);
+  });
+
+  it('does not repopulate the logo cache when logout occurs during the initial database read', async () => {
+    mocks.db.rows.logos.push({ id: 'logo', storage_key: 'user/logo/pending', mime: 'image/png', bytes: 1, width: 1, height: 1, source_url: '', title: 'logo' });
+    mocks.db.rows.cameras.push({ id: 'cam', brand: 'B', model: 'M', lens: '', logo_id: 'logo' });
+    files.set('user/logo/pending', new Blob(['x'], { type: 'image/png' }));
+    let release = () => {};
+    mocks.db.readGate = new Promise<void>((resolve) => { release = resolve; });
+    const pending = readPresets();
+    clearLogoCache(); release();
+    expect((await pending).logos).toHaveLength(0);
+    expect((await readPresets()).logos).toHaveLength(1);
+    expect(mocks.urls).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns success with a cleanup warning when only logo GC fails', async () => {
+    await savePreset('cameras', { id: 'cam', brand: 'B', model: 'M', lens: '', logoId: 'old' }, logo('old'));
+    mocks.remove.mockRejectedValueOnce(new Error('cleanup failed'));
+    const result = await savePreset('cameras', { id: 'cam', brand: 'B', model: 'Updated', lens: '' });
+    expect(result.cleanupFailed).toBe(true);
+    expect(mocks.db.rows.cameras[0]).toMatchObject({ model: 'Updated', logo_id: null });
+    expect(mocks.db.rows.logos).toHaveLength(1);
+  });
+
+  it('cleans replaced old logo keys when restoring fails after logo upsert', async () => {
+    await savePreset('cameras', { id: 'cam', brand: 'B', model: 'M', lens: '', logoId: 'same' }, logo('same'));
+    const oldKey = mocks.db.rows.logos[0].storage_key as string;
+    const backup: PresetData = { cameras: [{ id: 'cam', brand: 'New', model: 'M', lens: '', logoId: 'same' }], films: [], logos: [logo('same')] };
+    mocks.db.fault = { table: 'cameras', action: 'upsert', message: 'preset write failed' };
+    await expect(replacePresets(backup)).rejects.toThrow('preset write failed');
+    const currentKey = mocks.db.rows.logos[0].storage_key as string;
+    expect(currentKey).not.toBe(oldKey);
+    expect(files.has(currentKey)).toBe(true);
+    expect(files.has(oldKey)).toBe(false);
+  });
+
+  it('reports backup upload and persistence stages', async () => {
+    mocks.put.mockImplementation(async (url: string, blob: Blob, _mime: string, progress?: (percent: number) => void) => {
+      progress?.(50); files.set(decodeURIComponent(url.split('/').at(-1)!), blob); progress?.(100);
+    });
+    const progress = vi.fn();
+    await replacePresets({ cameras: [{ id: 'cam', brand: 'B', model: 'M', lens: '', logoId: 'logo' }], films: [], logos: [logo('logo')] }, progress);
+    expect(progress).toHaveBeenCalledWith({ stage: 'upload', completed: 0, total: 1, percent: 50 });
+    expect(progress).toHaveBeenCalledWith({ stage: 'save', completed: 1, total: 1, percent: 0 });
   });
 
   it('removes staged objects on failure without hiding the original error', async () => {
@@ -161,12 +251,24 @@ describe('cloud presets', () => {
 });
 
 describe('album persistence', () => {
+  it('reports each image upload and the database stage', async () => {
+    mocks.put.mockImplementation(async (url: string, blob: Blob, _mime: string, progress?: (percent: number) => void) => {
+      files.set(decodeURIComponent(url.split('/').at(-1)!), blob); progress?.(50); progress?.(100);
+    });
+    const progress = vi.fn();
+    await saveAlbumPhoto({ id: null, original, originalWidth: 6000, originalHeight: 4000, images, inputs }, progress);
+    expect(progress).toHaveBeenCalledWith({ stage: 'original', percent: 50 });
+    expect(progress).toHaveBeenCalledWith({ stage: 'rendered', percent: 50 });
+    expect(progress).toHaveBeenCalledWith({ stage: 'thumbnail', percent: 50 });
+    expect(progress).toHaveBeenLastCalledWith({ stage: 'database' });
+  });
   it('saves an original and two JPEGs, then loads inputs and missing presets', async () => {
     mocks.db.rows.films.push({ id: 'film' });
-    const saved = await saveAlbumPhoto({ id: null, original, originalWidth: 6000, originalHeight: 4000, images, inputs });
+    const saved = await saveAlbumPhoto({ id: null, original, originalFilename: 'my-photo.png', originalWidth: 6000, originalHeight: 4000, images, inputs });
     expect(mocks.upload.mock.calls.map((call) => call[0])).toEqual(['original', 'rendered', 'thumbnail']);
     expect(mocks.db.rows.photos[0]).toMatchObject({ id: saved.id, original_mime: 'image/png', original_bytes: original.size, rendered_format: 'jpeg', rendered_width: 6000, thumbnail_width: 1200, slot_overrides: inputs.overrides });
     const loaded = await loadAlbumPhoto(saved.id);
+    expect(loaded.name).toBe('my-photo.png');
     expect(await loaded.original.text()).toBe('original bytes');
     expect(loaded.inputs).toEqual({ ...inputs, cameraId: 'none' });
     expect(mocks.loadImage).toHaveBeenCalledWith(loaded.original);
@@ -274,5 +376,114 @@ describe('album persistence', () => {
     expect(files.has(current.original_key as string)).toBe(true);
     expect(files.has(current.rendered_key as string)).toBe(true);
     expect(files.has(current.thumbnail_key as string)).toBe(true);
+  });
+});
+
+describe('album gallery', () => {
+  const item: AlbumItem = { id: 'photo-id', updated_at: '2026-11-18', original_key: 'user/original/x', rendered_key: 'user/rendered/y', thumbnail_key: 'user/thumbnail/z', thumbnail_width: 1200, thumbnail_height: 900, original_filename: '원본.png' };
+
+  it('loads thirty records at a time in latest updated order', async () => {
+    mocks.db.rows.photos = Array.from({ length: 35 }, (_, index) => ({ ...item, id: String(index).padStart(2, '0'), updated_at: `2026-11-${String(index + 1).padStart(2, '0')}` }));
+    const first = await readAlbumPage(0); const second = await readAlbumPage(30);
+    expect(first).toHaveLength(30); expect(second).toHaveLength(5);
+    expect(first[0].id).toBe('34'); expect(second.at(-1)?.id).toBe('00');
+  });
+
+  it('keeps the row for retry if object deletion fails, then removes objects before the row', async () => {
+    mocks.db.rows.photos.push({ ...item });
+    mocks.remove.mockRejectedValueOnce(new Error('storage failure'));
+    await expect(deleteAlbumPhoto(item.id)).rejects.toThrow('storage failure');
+    expect(mocks.db.rows.photos).toHaveLength(1);
+    mocks.remove.mockImplementationOnce(async (keys: string[]) => { expect(mocks.db.rows.photos).toHaveLength(1); expect(keys).toEqual([item.original_key, item.rendered_key, item.thumbnail_key]); });
+    await deleteAlbumPhoto(item.id);
+    expect(mocks.db.rows.photos).toHaveLength(0);
+  });
+
+  it('uses the original filename and defaults desktop Chrome to a download', async () => {
+    expect(renderedFilename(item)).toBe('원본-filmstrip.jpg');
+    files.set(item.rendered_key, new Blob(['image'], { type: 'image/jpeg' }));
+    const share = vi.fn();
+    vi.stubGlobal('navigator', { userAgent: 'Chrome on Windows', platform: 'Win32', maxTouchPoints: 0, canShare: () => true, share });
+    expect(await prepareAlbumExport(item)).toEqual({ kind: 'downloaded' });
+    expect(mocks.urls).toHaveBeenCalledWith([item.rendered_key], '원본-filmstrip.jpg');
+    expect(mocks.download).toHaveBeenCalledOnce(); expect(share).not.toHaveBeenCalled();
+  });
+
+  it('prepares first and calls share synchronously on the next action', async () => {
+    files.set(item.rendered_key, new Blob(['image'], { type: 'image/jpeg' }));
+    const share = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { userAgent: 'iPhone', platform: 'iPhone', maxTouchPoints: 5, canShare: ({ files }: { files: File[] }) => files[0].name === '원본-filmstrip.jpg', share });
+    const prepared = await prepareAlbumExport(item);
+    expect(prepared.kind).toBe('share'); expect(share).not.toHaveBeenCalled();
+    if (prepared.kind !== 'share') throw new Error('공유 준비 실패');
+    const promise = sharePreparedPhoto(prepared);
+    expect(share).toHaveBeenCalledOnce();
+    expect(await promise).toBe('shared'); expect(mocks.download).not.toHaveBeenCalled();
+    share.mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'));
+    expect(await sharePreparedPhoto(prepared)).toBe('cancelled');
+    expect(mocks.download).not.toHaveBeenCalled();
+    expect(isMobileShareDevice('Desktop Safari', 'MacIntel', 5)).toBe(true);
+  });
+
+  it('falls back to download when the prepared share loses activation', async () => {
+    files.set(item.rendered_key, new Blob(['image'], { type: 'image/jpeg' }));
+    const share = vi.fn().mockRejectedValue(new DOMException('not permitted', 'NotAllowedError'));
+    vi.stubGlobal('navigator', { userAgent: 'iPhone', platform: 'iPhone', maxTouchPoints: 5, canShare: () => true, share });
+    const prepared = await prepareAlbumExport(item);
+    if (prepared.kind !== 'share') throw new Error('공유 준비 실패');
+    expect(await sharePreparedPhoto(prepared)).toBe('downloaded');
+    expect(mocks.download).toHaveBeenCalledWith(prepared.file, '원본-filmstrip.jpg');
+  });
+
+  it('falls back to a download when a mobile file share is unsupported', async () => {
+    files.set(item.rendered_key, new Blob(['image'], { type: 'image/jpeg' }));
+    vi.stubGlobal('navigator', { userAgent: 'Android', platform: 'Linux', maxTouchPoints: 5, canShare: () => false, share: vi.fn() });
+    expect(await prepareAlbumExport(item)).toEqual({ kind: 'downloaded' });
+    expect(mocks.download).toHaveBeenCalledOnce();
+  });
+
+  it('keeps loaded pages and the correct offset when inserting, updating and deleting', () => {
+    const first = Array.from({ length: 30 }, (_, i) => ({ ...item, id: `first-${i}` }));
+    const second = Array.from({ length: 30 }, (_, i) => ({ ...item, id: `second-${i}` }));
+    let state = reduceAlbumPages(initialAlbumPages, { type: 'loaded', items: first });
+    state = reduceAlbumPages(state, { type: 'more', items: second });
+    const laterPage = state.pages[1];
+    state = reduceAlbumPages(state, { type: 'saved', kind: 'insert', item: { ...item, id: 'new' } });
+    expect(state.pages[0].items[0].id).toBe('new'); expect(state.pages[1]).toBe(laterPage); expect(state.offset).toBe(61);
+    const firstPage = state.pages[0];
+    state = reduceAlbumPages(state, { type: 'saved', kind: 'update', item: { ...second[2], thumbnail_key: 'new-key' } });
+    expect(state.pages[0]).toBe(firstPage); expect(state.pages[1].items[2].thumbnail_key).toBe('new-key');
+    state = reduceAlbumPages(state, { type: 'deleted', id: 'second-2' });
+    expect(state.pages[0]).toBe(firstPage); expect(state.pages[1].items).toHaveLength(29); expect(state.offset).toBe(60);
+  });
+
+  it('keeps the next page identity when the preceding page becomes empty', () => {
+    let state = reduceAlbumPages(initialAlbumPages, { type: 'loaded', items: [{ ...item, id: 'first' }] });
+    state = reduceAlbumPages(state, { type: 'more', items: [{ ...item, id: 'second' }] });
+    const secondPage = state.pages[1];
+    state = reduceAlbumPages(state, { type: 'deleted', id: 'first' });
+    expect(state.pages).toEqual([secondPage]);
+    expect(state.pages[0]).toBe(secondPage);
+    expect(state.pages[0].id).toBe(secondPage.id);
+  });
+
+  it('requests only uncached thumbnails on page additions and renews cached keys on demand', () => {
+    const cached = { a: 'url-a', b: 'url-b' };
+    expect(thumbnailKeysToRequest(['a', 'b', 'c', 'c'], cached, new Set(), false)).toEqual(['c']);
+    expect(thumbnailKeysToRequest(['a', 'b', 'c'], cached, new Set(['b']), true)).toEqual(['a', 'c']);
+    expect(albumPhotoLabel({ ...item, original_filename: null, taken_on: '2024-06-01' })).toBe('2024-06-01');
+    expect(albumPhotoLabel(item)).toBe('원본.png');
+  });
+
+  it('compares the saved photo and input snapshot before opening another image', () => {
+    const slots = deriveSlots(inputs, inputs.overrides);
+    const saved = editorSnapshot(original, inputs, slots);
+    expect(hasUnsavedEdits(editorSnapshot(original, { ...inputs }, slots), saved)).toBe(false);
+    expect(hasUnsavedEdits(editorSnapshot(original, { ...inputs, iso: '800' }, slots), saved)).toBe(true);
+    expect(hasUnsavedEdits(editorSnapshot(original, { ...inputs, overrides: { topLeft: '수정' } }, slots), saved)).toBe(true);
+    expect(hasUnsavedEdits(editorSnapshot(original, inputs, { ...slots, topRight: '변경된 프리셋' }), saved)).toBe(true);
+    expect(hasUnsavedEdits(editorSnapshot(new Blob(['other']), inputs, slots), saved)).toBe(true);
+    expect(hasUnsavedEdits(null, saved)).toBe(false);
+    expect(hasUnsavedEdits(editorSnapshot(original, inputs, slots), null)).toBe(true);
   });
 });
