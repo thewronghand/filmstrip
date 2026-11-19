@@ -368,7 +368,7 @@ export default function Home() {
   if (authenticated) return <Editor onSignOut={() => { clearLogoCache(); setAuthenticated(false); setChecked(true); setAuthMessage(''); }} />;
   if (!checked) return null;
   return <VStack as="main" className="login-screen">
-    <Heading level={1} className="wordmark"><img src="/filmstrip-logo.svg" alt="" width={27} height={27} />filmstrip.</Heading>
+    <Heading level={1} className="wordmark"><img src="/filmstrip-logo.svg" alt="" width={20} height={20} />filmstrip.</Heading>
     <Button label="Google로 로그인" variant="primary" size="lg" clickAction={signIn} />
     <VStack role="status" aria-live="polite" className="login-status">{authMessage && <Banner status="error" title={authMessage} container="section" />}</VStack>
   </VStack>;

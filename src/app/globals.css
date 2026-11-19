@@ -29,10 +29,11 @@ html, body { margin: 0; min-height: 100%; }
 body { background: var(--color-background-body); color: var(--color-text-primary); font-family: var(--font-family-body); }
 .app-shell { max-width: 1800px; min-height: 100vh; margin: 0 auto; }
 .site-header { display: flex; align-items: center; min-height: 78px; padding: 0 5.2%; }
-.wordmark { display: inline-flex; align-items: center; gap: 8px; font-size: 27px; font-weight: 800; letter-spacing: -1px; text-decoration: none; }
+.wordmark { display: inline-flex; align-items: baseline; gap: 8px; font-size: 27px; font-weight: 800; letter-spacing: -1px; text-decoration: none; }
 /* Astryx Link가 내용을 span으로 감싸므로 그 span을 가로 정렬한다 */
-.wordmark > span { display: inline-flex; align-items: center; gap: 8px; }
-.wordmark img { display: block; flex: none; width: 27px; height: 27px; }
+.wordmark > span { display: inline-flex; align-items: baseline; gap: 8px; }
+/* 로고는 f 글자 높이(20px)에 맞추고 아랫변을 글자 기준선에 둔다 */
+.wordmark img { display: block; flex: none; width: 20px; height: 20px; }
 .workspace { padding: 30px 5.2% 60px; }
 .login-screen { min-height: 100vh; align-items: center; justify-content: center; gap: 24px; padding: 20px; }
 .login-status { width: min(100%, 360px); }
