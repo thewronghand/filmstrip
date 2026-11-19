@@ -57,6 +57,14 @@ describe('preset row mapping', () => {
 });
 
 describe('cloud presets', () => {
+  it('stores an uploaded logo through the existing logo object and row path', async () => {
+    const uploaded = { ...logo('uploaded'), sourceUrl: '', title: 'my-logo.png' };
+    await savePreset('cameras', { id: 'cam', brand: 'Brand', model: 'Model', lens: '', logoId: uploaded.id }, uploaded);
+    expect(mocks.upload).toHaveBeenCalledWith('logo', 'image/png', uploaded.blob.size);
+    expect(mocks.db.rows.logos[0]).toMatchObject({ id: 'uploaded', source_url: '', title: 'my-logo.png' });
+    expect((await readPresets()).logos[0]).toEqual(uploaded);
+  });
+
   it('starts empty and retains a shared logo until the last reference is removed', async () => {
     expect(await readPresets()).toEqual({ cameras: [], films: [], logos: [], failedLogoIds: [] });
     await savePreset('cameras', { id: 'cam', brand: 'Brand', model: 'Model', lens: '', logoId: 'shared' }, logo('shared'));

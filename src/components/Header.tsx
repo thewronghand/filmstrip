@@ -12,7 +12,7 @@ export function Header({ onSignOut }: { onSignOut: () => void }) {
     finally { onSignOut(); }
   }
   return <header className="site-header">
-    <Link href="/" color="primary" type="inherit" className="wordmark">filmstrip.</Link>
+    <Link href="/" color="primary" type="inherit" className="wordmark"><img src="/filmstrip-logo.svg" alt="" width={27} height={27} />filmstrip.</Link>
     <span style={{ marginLeft: 'auto' }}><IconButton label="로그아웃" tooltip="로그아웃" variant="ghost" icon={<Icon icon={ArrowRightStartOnRectangleIcon} />} clickAction={signOut} /></span>
   </header>;
 }

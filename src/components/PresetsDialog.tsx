@@ -24,7 +24,7 @@ import { LogoThumbnail } from '@/components/LogoThumbnail';
 import { describeError } from '@/lib/errors';
 import { PresetForm, type PresetDraft, type PresetKind } from '@/components/PresetForm';
 import { parseBackup } from '@/lib/backup';
-import { defaultLogoSearch, downloadLogo, searchLogos, type LogoCandidate } from '@/lib/commons';
+import { defaultLogoSearch, downloadLogo, emptyLogoSearch, prepareUploadedLogo, searchLogos, updateLogoSearch, type LogoCandidate } from '@/lib/commons';
 import type { Camera, Film, PresetData, StoredLogo } from '@/lib/models';
 import { deletePreset, readPresets, replacePresets, savePreset, type RestoreProgress } from '@/lib/presets-repo';
 
@@ -45,8 +45,8 @@ function newDraft(kind: PresetKind, preset?: Camera | Film): PresetDraft {
 export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChange }: Props) {
   const [draft, setDraft] = useState<PresetDraft | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [candidates, setCandidates] = useState<LogoCandidate[]>([]);
-  const [appliedSearch, setAppliedSearch] = useState<string | null>(null);
+  const [logoSearch, setLogoSearch] = useState(emptyLogoSearch);
+  const { candidates, term: appliedSearch, continuation } = logoSearch;
   const [error, setError] = useState('');
   const [warning, setWarning] = useState('');
   const [formError, setFormError] = useState('');
@@ -84,7 +84,7 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
   function openForm(kind: PresetKind, preset?: Camera | Film) {
     if (working || drawerOpen) return;
     formSession.current += 1; pendingInput.current = null;
-    setDeleteTarget(null); setDraft(newDraft(kind, preset)); setCandidates([]); setAppliedSearch(null); setFormError(''); setDrawerOpen(true);
+    setDeleteTarget(null); setDraft(newDraft(kind, preset)); setLogoSearch(emptyLogoSearch); setFormError(''); setDrawerOpen(true);
   }
   async function save(event: FormEvent<HTMLElement>) {
     event.preventDefault();
@@ -113,9 +113,18 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
   async function search() {
     if (!draft || working) return;
     const term = draft.searchTerm;
-    setWorking(true); setCandidates([]); setAppliedSearch(null); setFormError('');
-    try { const results = await searchLogos(term); setCandidates(results); setAppliedSearch(term); }
+    setWorking(true); setLogoSearch(emptyLogoSearch); setFormError('');
+    try { const results = await searchLogos(term); setLogoSearch((previous) => updateLogoSearch(previous, term, results, false)); }
     catch (failure) { setFormError(`${describeError(failure)} 인터넷 연결을 확인해 주세요.`); }
+    finally { setWorking(false); }
+  }
+  async function moreLogos() {
+    if (!appliedSearch || !continuation || working) return;
+    setWorking(true); setFormError('');
+    try {
+      const results = await searchLogos(appliedSearch, continuation);
+      setLogoSearch((previous) => updateLogoSearch(previous, appliedSearch, results, true));
+    } catch (failure) { setFormError(`${describeError(failure)} 인터넷 연결을 확인해 주세요.`); }
     finally { setWorking(false); }
   }
   async function selectLogo(candidate: LogoCandidate) {
@@ -127,6 +136,20 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
       setDraft((current) => current ? { ...current, logoId: logo.id, pendingLogo: logo, dirty: true } : current);
     } catch (failure) { setFormError(`${describeError(failure)} 인터넷 연결을 확인해 주세요.`); }
     finally { setWorking(false); }
+  }
+  async function selectUploadedLogo(file: File) {
+    if (!drawerOpen || working) return;
+    setWorking(true); setFormError('');
+    try {
+      const blob = await prepareUploadedLogo(file);
+      const logo: StoredLogo = { id: crypto.randomUUID(), blob, sourceUrl: '', title: file.name.trim() || '직접 올린 로고' };
+      setDraft((current) => current ? { ...current, logoId: logo.id, pendingLogo: logo, dirty: true } : current);
+    } catch (failure) { setFormError(describeError(failure, '이미지를 읽을 수 없습니다.')); }
+    finally { setWorking(false); }
+  }
+  function changeDraft(next: PresetDraft) {
+    if (next.searchTerm !== draft?.searchTerm) setLogoSearch(emptyLogoSearch);
+    setDraft(next);
   }
   async function removePreset(target: DeleteTarget) {
     if (working || hasUnsavedChanges()) return;
@@ -190,7 +213,7 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
     <Drawer className="preset-drawer" isOpen={drawerOpen} onOpenChange={changeDrawerOpen} label={drawerTitle} side="end" width={420} hasScrim purpose={dirty ? 'form' : 'info'}>
       <Layout defaultHasDividers={false}
         header={<DrawerHeader title={drawerTitle} onOpenChange={changeDrawerOpen} hasDivider={false} />}
-        content={<LayoutContent label="프리셋 입력">{draft && <PresetForm draft={draft} selectedLogo={selectedLogo} candidates={candidates} appliedSearch={appliedSearch} error={formError} working={working} onChange={setDraft} onInputEdited={inputEdited} onSearch={() => { void search(); }} onChooseLogo={(candidate) => { void selectLogo(candidate); }} onSave={(event) => { void save(event); }} />}</LayoutContent>}
+        content={<LayoutContent label="프리셋 입력">{draft && <PresetForm draft={draft} selectedLogo={selectedLogo} candidates={candidates} appliedSearch={appliedSearch} hasMore={Boolean(continuation)} error={formError} working={working} isActive={drawerOpen} onChange={changeDraft} onInputEdited={inputEdited} onSearch={() => { void search(); }} onMore={() => { void moreLogos(); }} onChooseLogo={(candidate) => { void selectLogo(candidate); }} onUploadLogo={(file) => { void selectUploadedLogo(file); }} onSave={(event) => { void save(event); }} />}</LayoutContent>}
         footer={<LayoutFooter hasDivider={false}><HStack className="form-actions"><ActionButton label="취소" variant="ghost" isDisabled={working} onClick={clearForm} /><ActionButton label={working ? '저장 중...' : '프리셋 저장'} type="submit" form="preset-drawer-form" variant="primary" isDisabled={working} /></HStack></LayoutFooter>}
       />
     </Drawer>

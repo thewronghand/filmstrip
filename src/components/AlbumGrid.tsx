@@ -9,6 +9,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { ActionButton } from '@/components/ActionButton';
+import { AlbumDetail } from '@/components/AlbumDetail';
 import { CollageGrid } from '@/components/CollageGrid';
 import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type PreparedShare } from '@/lib/album-gallery';
 import { describeError } from '@/lib/errors';
@@ -19,8 +20,8 @@ interface Props { disabled: boolean; changes: AlbumChange[]; onChangeHandled: (s
 const SHARE_READY_MS = 2 * 60 * 1000;
 const THUMBNAIL_RENEW_MS = 55 * 60 * 1000;
 
-function Tile({ item, url, disabled, onOpen, onExport, onDelete, onImageError, onImageLoad }: {
-  item: AlbumItem; url?: string; disabled: boolean; onOpen: () => void; onExport: () => void; onDelete: () => void; onImageError: () => void; onImageLoad: () => void;
+function Tile({ item, url, disabled, onView, onOpen, onExport, onDelete, onImageError, onImageLoad }: {
+  item: AlbumItem; url?: string; disabled: boolean; onView: () => void; onOpen: () => void; onExport: () => void; onDelete: () => void; onImageError: () => void; onImageLoad: () => void;
 }) {
   const [visibleUrl, setVisibleUrl] = useState('');
   const label = albumPhotoLabel(item);
@@ -30,12 +31,13 @@ function Tile({ item, url, disabled, onOpen, onExport, onDelete, onImageError, o
     {/* 서명된 비공개 R2 주소는 이미지 최적화 서버를 통과하지 않는다. */}
     {sources.map((source) => {
       const visible = source === visibleUrl;
-      return <img key={source} className={`album-image${visible ? '' : ' album-image-pending'}`} src={source} alt={visible ? `앨범 사진: ${label}` : ''} aria-hidden={visible ? undefined : true} width={item.thumbnail_width} height={item.thumbnail_height} onLoad={visible ? undefined : () => { setVisibleUrl(source); onImageLoad(); }} onError={onImageError} />;
+      return <img key={source} className={`album-image${visible ? '' : ' album-image-pending'}`} src={source} alt="" width={item.thumbnail_width} height={item.thumbnail_height} onLoad={visible ? undefined : () => { setVisibleUrl(source); onImageLoad(); }} onError={onImageError} />;
     })}
-    <div className="album-actions" data-album-photo-id={item.id}>
-      <IconButton label={`열기: ${label}`} tooltip="열기" size="sm" variant="secondary" isDisabled={disabled} icon={<Icon icon={ArrowUpRightIcon} />} onClick={onOpen} />
-      <IconButton label={`내보내기: ${label}`} tooltip="내보내기" size="sm" variant="secondary" isDisabled={disabled} icon={<Icon icon={ArrowDownTrayIcon} />} onClick={onExport} />
-      <IconButton label={`삭제: ${label}`} tooltip="삭제" size="sm" variant="secondary" isDisabled={disabled} icon={<Icon icon={TrashIcon} />} onClick={onDelete} />
+    <button type="button" className="album-view" data-album-photo-id={item.id} aria-label={`앨범 사진 보기: ${label}`} disabled={disabled} onClick={onView} />
+    <div className="album-actions">
+      <IconButton label={`열기: ${label}`} tooltip="열기" size="sm" variant="ghost" isDisabled={disabled} icon={<Icon icon={ArrowUpRightIcon} />} onClick={(event) => { event.stopPropagation(); onOpen(); }} />
+      <IconButton label={`내보내기: ${label}`} tooltip="내보내기" size="sm" variant="ghost" isDisabled={disabled} icon={<Icon icon={ArrowDownTrayIcon} />} onClick={(event) => { event.stopPropagation(); onExport(); }} />
+      <IconButton label={`삭제: ${label}`} tooltip="삭제" size="sm" variant="ghost" isDisabled={disabled} icon={<Icon icon={TrashIcon} />} onClick={(event) => { event.stopPropagation(); onDelete(); }} />
     </div>
   </>;
 }
@@ -59,6 +61,7 @@ export function AlbumGrid({ disabled, changes, onChangeHandled, onOpen, onDelete
   const [actionBusy, setActionBusy] = useState(false);
   const [actionLabel, setActionLabel] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<AlbumItem | null>(null);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedShare | null>(null);
   const [sharing, setSharing] = useState(false);
   const retries = useRef(new Map<string, number>());
@@ -204,25 +207,34 @@ export function AlbumGrid({ disabled, changes, onChangeHandled, onOpen, onDelete
       await deleteAlbumPhoto(id);
       deletedIds.current.add(id); rememberScroll(id); dispatch({ type: 'deleted', id });
       if (prepared?.photoId === id) clearPrepared();
+      setDetailId((current) => current === id ? null : current);
       setDeleteTarget(null); onDeleted(id);
     } catch (failure) { setDeleteTarget(null); setError(describeError(failure, '앨범 사진을 삭제하지 못했습니다.')); }
     finally { setActionBusy(false); }
   }
 
   if (!items.length && !error && !album.hasMore) return null;
+  const detail = detailId ? byId.get(detailId) : undefined;
+  const transfer = (actionBusy && !deleteTarget || prepared) && <div role="status" aria-live="polite">
+    {actionBusy && !deleteTarget ? <Spinner label={actionLabel} /> : prepared && <div className="album-share-ready"><span>{sharing ? '공유 중...' : '사진을 공유할 준비가 됐습니다.'}</span><ActionButton label="공유" variant="primary" isDisabled={sharing} onClick={shareNow} /><ActionButton label="취소" isDisabled={sharing} onClick={clearPrepared} /></div>}
+  </div>;
+  const actionsDisabled = disabled || moreLoading || actionBusy || sharing;
+  function editItem(item: AlbumItem) {
+    setDetailId(null);
+    void runAction('앨범 사진 불러오는 중...', () => onOpen(item.id));
+  }
   function renderPhoto(id: string) {
     const item = byId.get(id);
     if (!item) return null;
-    return <Tile item={item} url={urls[item.thumbnail_key]} disabled={disabled || moreLoading || actionBusy || sharing} onOpen={() => { void runAction('앨범 사진 불러오는 중...', () => onOpen(item.id)); }} onExport={() => { void prepareExport(item); }} onDelete={() => setDeleteTarget(item)} onImageError={() => retryImage(item.thumbnail_key)} onImageLoad={() => retries.current.delete(item.thumbnail_key)} />;
+    return <Tile item={item} url={urls[item.thumbnail_key]} disabled={actionsDisabled} onView={() => { if (prepared && prepared.photoId !== item.id) clearPrepared(); setError(''); setDetailId(item.id); }} onOpen={() => editItem(item)} onExport={() => { void prepareExport(item); }} onDelete={() => setDeleteTarget(item)} onImageError={() => retryImage(item.thumbnail_key)} onImageLoad={() => retries.current.delete(item.thumbnail_key)} />;
   }
   return <section ref={section} className="album-section" aria-label="앨범">
     {error && <Banner status="error" title={error} container="section" />}
     {items.length > 0 && <div className="album-pages">{album.pages.map((page) => <AlbumPageGrid key={page.id} page={page} renderPhoto={renderPhoto} />)}</div>}
     {moreLoading && <div className="album-more-skeleton"><CollageGrid pages={morePlaceholders} renderPhoto={renderPlaceholder} /></div>}
     {album.hasMore && <div className="album-more"><ActionButton label={moreLoading ? '불러오는 중...' : '더 보기'} isDisabled={moreLoading || disabled || Boolean(changes.length) || actionBusy || sharing} onClick={() => { void more(); }} /></div>}
-    {(actionBusy && !deleteTarget || prepared) && <div className="album-transfer-progress" role="status" aria-live="polite">
-      {actionBusy && !deleteTarget ? <Spinner label={actionLabel} /> : prepared && <div className="album-share-ready"><span>{sharing ? '공유 중...' : '사진을 공유할 준비가 됐습니다.'}</span><ActionButton label="공유" variant="primary" isDisabled={sharing} onClick={shareNow} /><ActionButton label="취소" isDisabled={sharing} onClick={clearPrepared} /></div>}
-    </div>}
+    {!detail && transfer && <div className="album-transfer-progress">{transfer}</div>}
+    {detail && <AlbumDetail key={`${detail.id}:${detail.rendered_key}`} item={detail} thumbnailUrl={urls[detail.thumbnail_key]} disabled={actionsDisabled} error={error} transfer={transfer} onClose={() => setDetailId(null)} onEdit={() => editItem(detail)} onExport={() => { void prepareExport(detail); }} onDelete={() => setDeleteTarget(detail)} />}
     <AlertDialog isOpen={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !actionBusy) setDeleteTarget(null); }} title="사진 삭제" description="앨범 사진과 원본, 완성본을 삭제할까요?" actionLabel="삭제" cancelLabel="취소" isActionLoading={actionBusy} onAction={() => { void remove(); }} />
   </section>;
 }
