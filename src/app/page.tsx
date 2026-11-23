@@ -94,7 +94,7 @@ function FramePreview({ image, canvasRef, slots, logo, overrides, hasCameraLogo,
     return () => { cancelled = true; };
   }, [canvasRef, image, slots, logo, onError, onLayoutReady]);
   const dimensions = calculateLayout(image.naturalWidth, image.naturalHeight);
-  return <VStack className="frame-preview" xstyle={layout ? entryStyle ?? undefined : undefined} style={{ width: `min(100%, ${700 * dimensions.width / dimensions.height}px)`, visibility: layout || placeholder ? 'visible' : 'hidden' }}>
+  return <VStack className="frame-preview" xstyle={layout ? entryStyle ?? undefined : undefined} style={{ width: `min(100%, calc(var(--preview-max-height, 700px) * ${dimensions.width / dimensions.height}))`, visibility: layout || placeholder ? 'visible' : 'hidden' }}>
     {!layout && placeholder && <AlbumLoadingPreview placeholder={placeholder} onLoaded={onPlaceholderLoaded} />}
     <canvas className="frame-canvas" ref={canvasRef} role="img" aria-label="사진과 캡션 띠 미리보기" style={{ display: layout ? 'block' : 'none' }} />
     {layout && <StripEditor layout={layout} slots={slots} overrides={overrides} hasCameraLogo={hasCameraLogo} hasFilmLogo={hasFilmLogo} onText={onText} onLogo={onLogo} onReset={onReset} />}
@@ -403,7 +403,7 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
       <Heading level={1} className="visually-hidden">앨범</Heading>
       <AlbumGrid disabled={albumBusy || albumOpening || presetsLoading} createDisabled={albumBusy || albumOpening} changes={albumChanges} onChangeHandled={handleAlbumChange} onCreate={openNewEditor} onOpen={requestOpenAlbum} onDeleted={(id) => { if (photosRef.current.some((item) => item.albumId === id)) { photosRef.current = photosRef.current.map((item) => item.albumId === id ? { ...item, albumId: null, albumSavedSnapshot: undefined } : item); setPhotos(photosRef.current); savedSnapshot.current = null; } }} />
     </VStack>
-    <Dialog className="editor-dialog" isOpen={editorOpen} onOpenChange={(open) => { if (!open) requestCloseEditor(); }} width="min(1400px, 96dvw)" maxHeight="var(--editor-dialog-height)" style={{ width: 'var(--editor-dialog-width)', maxWidth: 'var(--editor-dialog-width)', height: 'var(--editor-dialog-height)', maxHeight: 'var(--editor-dialog-height)' }} purpose="info">
+    <Dialog className="editor-dialog" isOpen={editorOpen} onOpenChange={(open) => { if (!open) requestCloseEditor(); }} width="min(1400px, 96dvw)" maxHeight="var(--editor-dialog-height)" style={{ width: 'var(--editor-dialog-width)', maxWidth: 'var(--editor-dialog-width)', height: 'var(--editor-dialog-fixed-height, fit-content)', maxHeight: 'var(--editor-dialog-height)' }} purpose="info">
       <DialogHeader title="편집기" onOpenChange={(open) => { if (!open) requestCloseEditor(); }} />
       <div className="editor-dialog-content">
       <VStack role="status" aria-live="polite">{(message || presetsError) && <Banner status="error" title={message || presetsError} container="section" />}{!message && !presetsError && logoId && failedLogoIds.includes(logoId) && <Banner status="warning" title="로고를 불러오지 못했습니다. 새로고침해 주세요." container="section" />}</VStack>
