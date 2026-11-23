@@ -31,8 +31,9 @@ import { PresetsDialog } from '@/components/PresetsDialog';
 import { SavePopover, type PreparedSave, type SavePhoto } from '@/components/SavePopover';
 import { StripEditor } from '@/components/StripEditor';
 import { describeError } from '@/lib/errors';
-import { loadAlbumPhoto, renderAlbumImages, saveAlbumPhoto, type AlbumInputs } from '@/lib/album';
+import { loadAlbumPhoto, prepareAlbumPhoto, saveAlbumPhoto, type AlbumInputs } from '@/lib/album';
 import { editorBatchSnapshot, editorSnapshot, hasUnsavedEdits, isAlbumPhotoCurrent, markAlbumPhotoSaved, savedBatchSnapshot, type EditorSnapshot, type AlbumItem } from '@/lib/album-gallery';
+import { CAPTION_LAYOUT_OPTIONS, parseCaptionLayout } from '@/lib/caption-presets';
 import { loadImage } from '@/lib/download';
 import { preventFileNavigation } from '@/lib/drag';
 import { loadFrameFonts } from '@/lib/font';
@@ -42,7 +43,7 @@ import { loadLogo } from '@/lib/logo';
 import type { PresetData } from '@/lib/models';
 import { clearLogoCache, readPresets, selectedLogoOrThrow } from '@/lib/presets-repo';
 import { createPreviewThumbnail } from '@/lib/preview-thumbnail';
-import { deriveSlots, type FrameSlots, type LogoOverride, type SlotOverrides, type TextSlot } from '@/lib/slots';
+import { changeCaptionLayout, deriveSlots, type FrameSlots, type LogoOverride, type SlotOverrides, type TextSlot } from '@/lib/slots';
 import { createClient } from '@/lib/supabase/browser';
 import { abortPendingUploads, enableUploads } from '@/lib/storage';
 
@@ -343,13 +344,7 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
     await thumbnailWork.current;
     const stored = selectedLogoOrThrow(logoId, presets, failedLogoIds);
     const logo = stored ? await loadLogo(stored.blob) : null;
-    const image = await loadImage(item.original);
-    try {
-      if (!image.naturalWidth || !image.naturalHeight) throw new Error('사진을 읽을 수 없습니다.');
-      const width = image.naturalWidth; const height = image.naturalHeight;
-      const images = await renderAlbumImages(image, slots, logo);
-      return { photo: item, width, height, images, inputs, snapshot: editorSnapshot(item.original, inputs, slots) };
-    } finally { image.removeAttribute('src'); }
+    return prepareAlbumPhoto(item, inputs, slots, logo);
   }
   async function saveToAlbum(prepared: PreparedSave) {
     const { photo: item, images } = prepared;
@@ -430,6 +425,7 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
         <VStack as="aside" className="editor-panel" aria-label="촬영 정보">
           <HStack className="preset-open"><ActionButton label="프리셋" isDisabled={albumBusy || albumOpening} icon={<Icon icon={AdjustmentsHorizontalIcon} />} onClick={() => setPresetsOpen(true)} /></HStack>
           <FormLayout className="form-stack">
+            <FloatingField hasValue><Selector size="lg" label="띠 구성" value={parseCaptionLayout(overrides.layout)} onChange={(value) => setOverrides((previous) => changeCaptionLayout(previous, parseCaptionLayout(value)))} options={CAPTION_LAYOUT_OPTIONS} /></FloatingField>
             <FloatingField hasValue={Boolean(date)} isDate><DateInput size="lg" label="촬영 날짜" value={(date || undefined) as ISODateString | undefined} onChange={(value) => setDate(value ?? '')} hasClear /></FloatingField>
             <FloatingField hasValue={cameraId !== 'none'}><Selector size="lg" label="카메라" isDisabled={presetsLoading} isLoading={presetsLoading} value={cameraId} onChange={setCameraId} options={[{ value: 'none', label: '선택 안 함' }, ...presets.cameras.map((item) => ({ value: item.id, label: `${item.brand} ${item.model}` }))]} /></FloatingField>
             <FloatingField hasValue={filmId !== 'none'}><Selector size="lg" label="필름" isDisabled={presetsLoading} isLoading={presetsLoading} value={filmId} onChange={chooseFilm} options={[{ value: 'none', label: '선택 안 함' }, ...presets.films.map((item) => ({ value: item.id, label: `${item.brand} ${item.name} · ISO ${item.iso}` }))]} /></FloatingField>

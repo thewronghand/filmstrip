@@ -32,4 +32,14 @@ describe('batch unsaved changes', () => {
     expect(isAlbumPhotoCurrent(photos[0], changedInputs, deriveSlots(changedInputs))).toBe(false);
     expect(hasUnsavedEdits(editorBatchSnapshot([a, b], changedInputs, deriveSlots(changedInputs)), saved)).toBe(true);
   });
+
+  it('treats missing and classic layouts alike, but detects a changed layout even when rendered slots match', () => {
+    const original = new Blob(['a']);
+    const saved = editorSnapshot(original, inputs, slots);
+    const classic = { ...inputs, overrides: { layout: 'classic' as const } };
+    const film = { ...inputs, overrides: { layout: 'film' as const } };
+    expect(hasUnsavedEdits(editorSnapshot(original, classic, slots), saved)).toBe(false);
+    expect(hasUnsavedEdits(editorSnapshot(original, inputs, slots), editorSnapshot(original, classic, slots))).toBe(false);
+    expect(hasUnsavedEdits(editorSnapshot(original, film, slots), saved)).toBe(true);
+  });
 });
