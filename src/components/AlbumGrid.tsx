@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowDownTrayIcon, ArrowUpRightIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { ArrowDownTrayIcon, ArrowUpRightIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -11,12 +11,38 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import { ActionButton } from '@/components/ActionButton';
 import { AlbumDetail } from '@/components/AlbumDetail';
 import { CollageGrid } from '@/components/CollageGrid';
-import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type PreparedShare } from '@/lib/album-gallery';
+import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type AlbumPages, type AlbumPagesAction, type PreparedShare } from '@/lib/album-gallery';
 import { describeError } from '@/lib/errors';
+import { albumPageLayoutPhotos, CREATE_TILE_ID } from '@/lib/layouts/collage';
 import type { LayoutPhoto } from '@/lib/layouts/types';
 import { requestDownloadUrls } from '@/lib/storage';
 
-interface Props { disabled: boolean; changes: AlbumChange[]; onChangeHandled: (sequence: number) => void; onOpen: (id: string) => Promise<void>; onDeleted: (id: string) => void }
+export interface AlbumGridChange extends AlbumChange { afterId?: string; beforeId?: string }
+interface Props { disabled: boolean; createDisabled: boolean; changes: AlbumGridChange[]; onChangeHandled: (sequence: number) => void; onCreate: () => void; onOpen: (id: string) => Promise<void>; onDeleted: (id: string) => void }
+
+// 저장 알림은 한 장당 한 건만 보내고, 이미 저장된 같은 묶음의 이웃으로 자리를 정한다.
+export function albumSaveChange(photos: readonly { id: string }[], saved: ReadonlyMap<string, { id: string }>, photoId: string, id: string, kind: 'insert' | 'update', sequence: number): AlbumGridChange {
+  const index = photos.findIndex((photo) => photo.id === photoId);
+  let afterId: string | undefined;
+  let beforeId: string | undefined;
+  for (let i = index - 1; i >= 0 && !afterId; i--) afterId = saved.get(photos[i].id)?.id;
+  for (let i = index + 1; i < photos.length && !beforeId; i++) beforeId = saved.get(photos[i].id)?.id;
+  return { id, kind, sequence, afterId, beforeId };
+}
+
+type OrderedAlbumAction = AlbumPagesAction | { type: 'ordered-save'; item: AlbumItem; change: AlbumGridChange };
+export function reduceOrderedAlbumPages(state: AlbumPages, action: OrderedAlbumAction): AlbumPages {
+  if (action.type !== 'ordered-save') return reduceAlbumPages(state, action);
+  const next = reduceAlbumPages(state, { type: 'saved', item: action.item, kind: action.change.kind });
+  if (action.change.kind !== 'insert' || !next.pages.length) return next;
+  const first = next.pages[0];
+  const others = first.items.filter((item) => item.id !== action.item.id);
+  const after = action.change.afterId ? others.findIndex((item) => item.id === action.change.afterId) : -1;
+  const before = action.change.beforeId ? others.findIndex((item) => item.id === action.change.beforeId) : -1;
+  const position = after >= 0 ? after + 1 : before >= 0 ? before : 0;
+  const items = [...others.slice(0, position), action.item, ...others.slice(position)];
+  return { ...next, pages: [{ ...first, items }, ...next.pages.slice(1)] };
+}
 const SHARE_READY_MS = 2 * 60 * 1000;
 const THUMBNAIL_RENEW_MS = 55 * 60 * 1000;
 
@@ -48,13 +74,13 @@ const morePlaceholders: LayoutPhoto[][] = [Array.from({ length: 4 }, (_, index) 
 })];
 function renderPlaceholder(id: string) { return <div className="album-skeleton"><Skeleton width="100%" height="100%" index={Number(id.split('-')[1])} /></div>; }
 
-function AlbumPageGrid({ page, renderPhoto }: { page: AlbumPage; renderPhoto: (id: string) => ReactNode }) {
-  const photos = useMemo(() => [page.items.map((item) => ({ id: item.id, width: item.thumbnail_width, height: item.thumbnail_height }))], [page.items]);
+function AlbumPageGrid({ page, first, renderPhoto }: { page: AlbumPage; first: boolean; renderPhoto: (id: string) => ReactNode }) {
+  const photos = useMemo(() => [albumPageLayoutPhotos(page.items.map((item) => ({ id: item.id, width: item.thumbnail_width, height: item.thumbnail_height })), first)], [first, page.items]);
   return <CollageGrid pages={photos} renderPhoto={renderPhoto} />;
 }
 
-export function AlbumGrid({ disabled, changes, onChangeHandled, onOpen, onDeleted }: Props) {
-  const [album, dispatch] = useReducer(reduceAlbumPages, initialAlbumPages);
+export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, onCreate, onOpen, onDeleted }: Props) {
+  const [album, dispatch] = useReducer(reduceOrderedAlbumPages, initialAlbumPages);
   const [moreLoading, setMoreLoading] = useState(false);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
@@ -122,7 +148,7 @@ export function AlbumGrid({ disabled, changes, onChangeHandled, onOpen, onDelete
     if (album.loading || !nextChange) return;
     let cancelled = false;
     readAlbumItem(nextChange.id).then((item) => {
-      if (!cancelled && !deletedIds.current.has(item.id)) { rememberScroll(); dispatch({ type: 'saved', item, kind: nextChange.kind }); }
+      if (!cancelled && !deletedIds.current.has(item.id)) { rememberScroll(); dispatch({ type: 'ordered-save', item, change: nextChange }); }
     }).catch((failure) => { if (!cancelled && !deletedIds.current.has(nextChange.id)) setError(describeError(failure, '저장한 사진을 앨범에서 불러오지 못했습니다.')); })
       .finally(() => { if (!cancelled) onChangeHandled(nextChange.sequence); });
     return () => { cancelled = true; };
@@ -213,7 +239,6 @@ export function AlbumGrid({ disabled, changes, onChangeHandled, onOpen, onDelete
     finally { setActionBusy(false); }
   }
 
-  if (!items.length && !error && !album.hasMore) return null;
   const detail = detailId ? byId.get(detailId) : undefined;
   const transfer = (actionBusy && !deleteTarget || prepared) && <div role="status" aria-live="polite">
     {actionBusy && !deleteTarget ? <Spinner label={actionLabel} /> : prepared && <div className="album-share-ready"><span>{sharing ? '공유 중...' : '사진을 공유할 준비가 됐습니다.'}</span><ActionButton label="공유" variant="primary" isDisabled={sharing} onClick={shareNow} /><ActionButton label="취소" isDisabled={sharing} onClick={clearPrepared} /></div>}
@@ -224,13 +249,14 @@ export function AlbumGrid({ disabled, changes, onChangeHandled, onOpen, onDelete
     void runAction('앨범 사진 불러오는 중...', () => onOpen(item.id));
   }
   function renderPhoto(id: string) {
+    if (id === CREATE_TILE_ID) return <button type="button" className="album-create" aria-label="새로 만들기" disabled={createDisabled || moreLoading || actionBusy || sharing} onClick={onCreate}><Icon icon={PlusIcon} /><span>새로 만들기</span></button>;
     const item = byId.get(id);
     if (!item) return null;
     return <Tile item={item} url={urls[item.thumbnail_key]} disabled={actionsDisabled} onView={() => { if (prepared && prepared.photoId !== item.id) clearPrepared(); setError(''); setDetailId(item.id); }} onOpen={() => editItem(item)} onExport={() => { void prepareExport(item); }} onDelete={() => setDeleteTarget(item)} onImageError={() => retryImage(item.thumbnail_key)} onImageLoad={() => retries.current.delete(item.thumbnail_key)} />;
   }
   return <section ref={section} className="album-section" aria-label="앨범">
     {error && <Banner status="error" title={error} container="section" />}
-    {items.length > 0 && <div className="album-pages">{album.pages.map((page) => <AlbumPageGrid key={page.id} page={page} renderPhoto={renderPhoto} />)}</div>}
+    <div className="album-pages">{(album.pages.length ? album.pages : [{ id: -1, items: [] }]).map((page, index) => <AlbumPageGrid key={index === 0 ? 'first' : page.id} page={page} first={index === 0} renderPhoto={renderPhoto} />)}</div>
     {moreLoading && <div className="album-more-skeleton"><CollageGrid pages={morePlaceholders} renderPhoto={renderPlaceholder} /></div>}
     {album.hasMore && <div className="album-more"><ActionButton label={moreLoading ? '불러오는 중...' : '더 보기'} isDisabled={moreLoading || disabled || Boolean(changes.length) || actionBusy || sharing} onClick={() => { void more(); }} /></div>}
     {!detail && transfer && <div className="album-transfer-progress">{transfer}</div>}

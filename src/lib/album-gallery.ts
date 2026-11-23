@@ -76,15 +76,42 @@ export function thumbnailKeysToRequest(keys: string[], cached: Record<string, st
   return [...new Set(keys)].filter((key) => !pending.has(key) && (renew || !cached[key]));
 }
 
-export interface EditorSnapshot { original: Blob; inputs: string }
-export function editorSnapshot(original: Blob, inputs: AlbumInputs, slots: FrameSlots): EditorSnapshot {
+export interface EditorSnapshot { original: Blob | null; inputs: string; originals?: readonly Blob[] }
+export function editorSnapshot(original: Blob | null, inputs: AlbumInputs, slots: FrameSlots): EditorSnapshot {
   const { date, cameraId, filmId, iso, aperture, shutter, photographer, overrides } = inputs;
   const logo = overrides.logo;
   const renderedLogo = slots.logo;
   return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, logo?.kind, logo?.kind === 'source' ? logo.source : logo?.kind === 'text' ? logo.text : null, slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, renderedLogo]) };
 }
+export function editorBatchSnapshot(originals: readonly Blob[], inputs: AlbumInputs, slots: FrameSlots): EditorSnapshot {
+  return { ...editorSnapshot(originals[0] ?? null, inputs, slots), originals: [...originals] };
+}
 export function hasUnsavedEdits(current: EditorSnapshot | null, saved: EditorSnapshot | null): boolean {
-  return Boolean(current && (!saved || current.original !== saved.original || current.inputs !== saved.inputs));
+  if (!current) return false;
+  if (!saved || current.original !== saved.original || current.inputs !== saved.inputs) return true;
+  const currentOriginals = current.originals ?? (current.original ? [current.original] : []);
+  const savedOriginals = saved.originals ?? (saved.original ? [saved.original] : []);
+  return currentOriginals.length !== savedOriginals.length || currentOriginals.some((original, index) => original !== savedOriginals[index]);
+}
+
+export interface AlbumTrackedPhoto {
+  id: string;
+  original: Blob;
+  albumId: string | null;
+  albumSavedSnapshot?: EditorSnapshot;
+}
+
+export function markAlbumPhotoSaved<T extends AlbumTrackedPhoto>(photos: readonly T[], photoId: string, albumId: string, snapshot: EditorSnapshot): T[] {
+  return photos.map((photo) => photo.id === photoId ? { ...photo, albumId, albumSavedSnapshot: snapshot } : photo);
+}
+
+export function isAlbumPhotoCurrent(photo: AlbumTrackedPhoto, inputs: AlbumInputs, slots: FrameSlots): boolean {
+  return Boolean(photo.albumId && photo.albumSavedSnapshot && !hasUnsavedEdits(editorSnapshot(photo.original, inputs, slots), photo.albumSavedSnapshot));
+}
+
+export function savedBatchSnapshot(photos: readonly AlbumTrackedPhoto[], inputs: AlbumInputs, slots: FrameSlots): EditorSnapshot | null {
+  if (!photos.length || !photos.every((photo) => isAlbumPhotoCurrent(photo, inputs, slots))) return null;
+  return editorBatchSnapshot(photos.map((photo) => photo.original), inputs, slots);
 }
 
 export async function deleteAlbumPhoto(id: string): Promise<void> {

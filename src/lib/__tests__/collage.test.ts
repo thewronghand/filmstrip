@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COLLAGE_DESKTOP_GAP, COLLAGE_MOBILE_GAP, SMALL_BLOCK_MAX_HEIGHT, collageBlockSizes, collageGap, collageLayout, collageLayoutPages } from '@/lib/layouts/collage';
+import { albumPageLayoutPhotos, COLLAGE_DESKTOP_GAP, COLLAGE_MOBILE_GAP, CREATE_TILE_ID, SMALL_BLOCK_MAX_HEIGHT, SMALL_BLOCK_MAX_HEIGHT_MOBILE, collageBlockSizes, collageGap, collageLayout, collageLayoutPages } from '@/lib/layouts/collage';
 import { createDemoPhotos } from '@/lib/layouts/demo';
 import type { LayoutBox, LayoutPhoto } from '@/lib/layouts/types';
 
@@ -92,5 +92,17 @@ describe('collage layout', () => {
     expect(layout.boxes[0].height).toBeLessThanOrEqual(1360 * SMALL_BLOCK_MAX_HEIGHT + epsilon);
     expect(layout.boxes[0].left).toBe(0);
     assertNativeRatios(layout.boxes, single);
+  });
+  it.each([[1360, false, SMALL_BLOCK_MAX_HEIGHT], [335, true, SMALL_BLOCK_MAX_HEIGHT_MOBILE]] as const)('places the create tile first and caps it when the album is empty at width %i', (width, mobile, cap) => {
+    const emptyPage = albumPageLayoutPhotos([], true);
+    const empty = collageLayout(emptyPage, width, mobile);
+    expect(emptyPage).toEqual([{ id: CREATE_TILE_ID, width: 1, height: 1 }]);
+    expect(empty.boxes[0]).toMatchObject({ id: CREATE_TILE_ID, left: 0, top: 0 });
+    expect(empty.boxes[0].height).toBeCloseTo(width * cap);
+    expect(empty.boxes[0].width).toBeCloseTo(empty.boxes[0].height);
+    const populated = collageLayoutPages([albumPageLayoutPhotos(photos.slice(0, 8), true), albumPageLayoutPhotos(photos.slice(8, 12), false)], width, mobile);
+    expect(populated.boxes[0]).toMatchObject({ id: CREATE_TILE_ID, left: 0, top: 0 });
+    expect(populated.boxes.filter((box) => box.id === CREATE_TILE_ID)).toHaveLength(1);
+    expect(populated.boxes[0].width).toBeCloseTo(populated.boxes[0].height);
   });
 });

@@ -6,7 +6,12 @@ export const COLLAGE_MOBILE_BREAKPOINT = 768;
 // 장수가 모자란 블록의 최대 높이(컨테이너 폭 대비)
 export const SMALL_BLOCK_MAX_HEIGHT = 0.45;
 export const SMALL_BLOCK_MAX_HEIGHT_MOBILE = 0.9;
+export const CREATE_TILE_ID = '__filmstrip_create__';
 export function collageGap(mobile: boolean): number { return mobile ? COLLAGE_MOBILE_GAP : COLLAGE_DESKTOP_GAP; }
+
+export function albumPageLayoutPhotos(photos: LayoutPhoto[], first: boolean): LayoutPhoto[] {
+  return first ? [{ id: CREATE_TILE_ID, width: 1, height: 1 }, ...photos] : photos;
+}
 
 type Tree = { ratio: number; gutterFactor: number } & (
   | { kind: 'leaf'; photo: LayoutPhoto }

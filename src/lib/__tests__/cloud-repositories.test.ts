@@ -11,7 +11,7 @@ vi.mock('@/lib/download', () => ({ loadImage: mocks.loadImage, downloadBlob: moc
 vi.mock('@/lib/storage', () => ({ requestUpload: mocks.upload, putToR2: mocks.put, requestDownloadUrls: mocks.urls, deleteObjects: mocks.remove }));
 
 import { loadAlbumPhoto, saveAlbumPhoto, type AlbumInputs, type RenderedAlbumImages } from '@/lib/album';
-import { albumPhotoLabel, deleteAlbumPhoto, editorSnapshot, hasUnsavedEdits, initialAlbumPages, isMobileShareDevice, prepareAlbumExport, readAlbumPage, reduceAlbumPages, renderedFilename, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumItem } from '@/lib/album-gallery';
+import { albumPhotoLabel, deleteAlbumPhoto, editorSnapshot, hasUnsavedEdits, initialAlbumPages, isMobileShareDevice, markAlbumPhotoSaved, prepareAlbumExport, readAlbumPage, reduceAlbumPages, renderedFilename, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumItem, type AlbumTrackedPhoto } from '@/lib/album-gallery';
 import { deriveSlots } from '@/lib/slots';
 import { cameraFromRow, cameraToRow, filmFromRow, filmToRow, logoFromRow, logoToRow } from '@/lib/preset-mapping';
 import { clearLogoCache, deletePreset, readPresets, replacePresets, savePreset, selectedLogoOrThrow } from '@/lib/presets-repo';
@@ -259,6 +259,18 @@ describe('cloud presets', () => {
 });
 
 describe('album persistence', () => {
+  it('uses the assigned album id to update the existing row after an edit', async () => {
+    let photos: AlbumTrackedPhoto[] = [{ id: 'editor-a', original, albumId: null }];
+    const first = await saveAlbumPhoto({ id: photos[0].albumId, original, originalWidth: 6000, originalHeight: 4000, images, inputs });
+    photos = markAlbumPhotoSaved(photos, 'editor-a', first.id, editorSnapshot(original, inputs, deriveSlots(inputs)));
+    mocks.upload.mockClear();
+    const updated = await saveAlbumPhoto({ id: photos[0].albumId, original, originalWidth: 6000, originalHeight: 4000, images, inputs: { ...inputs, iso: '800' } });
+    expect(updated.id).toBe(first.id);
+    expect(mocks.db.rows.photos).toHaveLength(1);
+    expect(mocks.db.rows.photos[0].iso).toBe('800');
+    expect(mocks.upload.mock.calls.map((call) => call[0])).toEqual(['rendered', 'thumbnail']);
+  });
+
   it('reports each image upload and the database stage', async () => {
     mocks.put.mockImplementation(async (url: string, blob: Blob, _mime: string, progress?: (percent: number) => void) => {
       files.set(decodeURIComponent(url.split('/').at(-1)!), blob); progress?.(50); progress?.(100);
@@ -493,5 +505,9 @@ describe('album gallery', () => {
     expect(hasUnsavedEdits(editorSnapshot(new Blob(['other']), inputs, slots), saved)).toBe(true);
     expect(hasUnsavedEdits(null, saved)).toBe(false);
     expect(hasUnsavedEdits(editorSnapshot(original, inputs, slots), null)).toBe(true);
+    const emptyEditor = editorSnapshot(null, inputs, slots);
+    expect(hasUnsavedEdits(editorSnapshot(null, inputs, slots), emptyEditor)).toBe(false);
+    expect(hasUnsavedEdits(editorSnapshot(null, { ...inputs, iso: '800' }, slots), emptyEditor)).toBe(true);
+    expect(hasUnsavedEdits(editorSnapshot(original, inputs, slots), emptyEditor)).toBe(true);
   });
 });

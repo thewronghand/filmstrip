@@ -34,6 +34,7 @@ describe('album image rendering', () => {
     const slots = deriveSlots({ date: '', iso: '', aperture: '', shutter: '', photographer: '' });
     const output = await renderAlbumImages(image, slots, null);
     expect(mocks.drawFrame).toHaveBeenCalledWith(contexts[0], image, slots, null, 1, true);
+    expect(mocks.drawFrame).toHaveBeenCalledOnce();
     expect(encodes).toEqual([
       { width: 6000, height: 4420, type: 'image/jpeg', quality: 0.92 },
       { width: 1200, height: 884, type: 'image/jpeg', quality: 0.85 },
