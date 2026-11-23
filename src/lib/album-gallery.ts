@@ -1,5 +1,6 @@
 import { downloadBlob } from '@/lib/download';
 import type { AlbumInputs } from '@/lib/album';
+import { disablePlaceholderColumn, isMissingPlaceholderColumn, placeholderColumnAvailable } from '@/lib/album-placeholder';
 import { parseCaptionLayout } from '@/lib/caption-presets';
 import { deleteObjectBatches } from '@/lib/storage-objects';
 import { requestDownloadUrls } from '@/lib/storage';
@@ -16,23 +17,39 @@ export interface AlbumItem {
   thumbnail_width: number;
   thumbnail_height: number;
   original_filename: string | null;
+  placeholder: string | null;
   taken_on?: string | null;
 }
 
-const ALBUM_COLUMNS = 'id,updated_at,taken_on,original_key,rendered_key,thumbnail_key,thumbnail_width,thumbnail_height,original_filename';
+const BASE_ALBUM_COLUMNS = 'id,updated_at,taken_on,original_key,rendered_key,thumbnail_key,thumbnail_width,thumbnail_height,original_filename';
+const ALBUM_COLUMNS = `${BASE_ALBUM_COLUMNS},placeholder`;
 export async function readAlbumPage(offset: number): Promise<AlbumItem[]> {
-  const { data, error } = await createClient().from('photos')
-    .select(ALBUM_COLUMNS)
+  const client = createClient();
+  const read = (columns: string) => client.from('photos').select(columns)
     .order('updated_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + ALBUM_PAGE_SIZE - 1);
+  const includePlaceholder = placeholderColumnAvailable();
+  let { data, error } = await read(includePlaceholder ? ALBUM_COLUMNS : BASE_ALBUM_COLUMNS);
+  if (includePlaceholder && isMissingPlaceholderColumn(error)) {
+    disablePlaceholderColumn();
+    ({ data, error } = await read(BASE_ALBUM_COLUMNS));
+  }
   if (error) throw error;
-  return data as AlbumItem[];
+  return (data as unknown as AlbumItem[]).map((item) => ({ ...item, placeholder: item.placeholder ?? null }));
 }
 
 export async function readAlbumItem(id: string): Promise<AlbumItem> {
-  const { data, error } = await createClient().from('photos').select(ALBUM_COLUMNS).eq('id', id).maybeSingle();
+  const client = createClient();
+  const read = (columns: string) => client.from('photos').select(columns).eq('id', id).maybeSingle();
+  const includePlaceholder = placeholderColumnAvailable();
+  let { data, error } = await read(includePlaceholder ? ALBUM_COLUMNS : BASE_ALBUM_COLUMNS);
+  if (includePlaceholder && isMissingPlaceholderColumn(error)) {
+    disablePlaceholderColumn();
+    ({ data, error } = await read(BASE_ALBUM_COLUMNS));
+  }
   if (error) throw error;
   if (!data) throw new Error('앨범 사진을 찾을 수 없습니다.');
-  return data as AlbumItem;
+  const item = data as unknown as AlbumItem;
+  return { ...item, placeholder: item.placeholder ?? null };
 }
 
 export interface AlbumChange { id: string; kind: 'insert' | 'update'; sequence: number }

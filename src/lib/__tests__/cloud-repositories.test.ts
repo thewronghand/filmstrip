@@ -24,7 +24,7 @@ let files: Map<string, Blob>;
 let counter = 0;
 const logo = (id: string): StoredLogo => ({ id, blob: new Blob(['image'], { type: 'image/png' }), sourceUrl: 'https://commons.wikimedia.org/wiki/File:Example.png', title: 'File:Example.png' });
 const inputs: AlbumInputs = { date: '2026-11-18', cameraId: 'cam', filmId: 'film', iso: '400', aperture: 'F5.6', shutter: '1/500', photographer: 'test', overrides: { topLeft: 'manual', logo: { kind: 'none' } } };
-const images: RenderedAlbumImages = { rendered: new Blob(['rendered'], { type: 'image/jpeg' }), renderedWidth: 6000, renderedHeight: 4420, thumbnail: new Blob(['thumb'], { type: 'image/jpeg' }), thumbnailWidth: 1200, thumbnailHeight: 884 };
+const images: RenderedAlbumImages = { rendered: new Blob(['rendered'], { type: 'image/jpeg' }), renderedWidth: 6000, renderedHeight: 4420, thumbnail: new Blob(['thumb'], { type: 'image/jpeg' }), thumbnailWidth: 1200, thumbnailHeight: 884, placeholder: 'data:image/jpeg;base64,YWJj' };
 const original = new Blob(['original bytes'], { type: 'image/png' });
 
 beforeEach(() => {
@@ -290,7 +290,7 @@ describe('album persistence', () => {
     mocks.db.rows.films.push({ id: 'film' });
     const saved = await saveAlbumPhoto({ id: null, original, originalFilename: 'my-photo.png', originalWidth: 6000, originalHeight: 4000, images, inputs });
     expect(mocks.upload.mock.calls.map((call) => call[0])).toEqual(['original', 'rendered', 'thumbnail']);
-    expect(mocks.db.rows.photos[0]).toMatchObject({ id: saved.id, original_mime: 'image/png', original_bytes: original.size, rendered_format: 'jpeg', rendered_width: 6000, thumbnail_width: 1200, slot_overrides: { ...inputs.overrides, layout: 'classic' } });
+    expect(mocks.db.rows.photos[0]).toMatchObject({ id: saved.id, original_mime: 'image/png', original_bytes: original.size, rendered_format: 'jpeg', rendered_width: 6000, thumbnail_width: 1200, placeholder: images.placeholder, slot_overrides: { ...inputs.overrides, layout: 'classic' } });
     const loaded = await loadAlbumPhoto(saved.id);
     expect(loaded.name).toBe('my-photo.png');
     expect(await loaded.original.text()).toBe('original bytes');
@@ -461,7 +461,7 @@ describe('album persistence', () => {
 });
 
 describe('album gallery', () => {
-  const item: AlbumItem = { id: 'photo-id', updated_at: '2026-11-18', original_key: 'user/original/x', rendered_key: 'user/rendered/y', thumbnail_key: 'user/thumbnail/z', thumbnail_width: 1200, thumbnail_height: 900, original_filename: '원본.png' };
+  const item: AlbumItem = { id: 'photo-id', updated_at: '2026-11-18', original_key: 'user/original/x', rendered_key: 'user/rendered/y', thumbnail_key: 'user/thumbnail/z', thumbnail_width: 1200, thumbnail_height: 900, original_filename: '원본.png', placeholder: null };
 
   it('loads thirty records at a time in latest updated order', async () => {
     mocks.db.rows.photos = Array.from({ length: 35 }, (_, index) => ({ ...item, id: String(index).padStart(2, '0'), updated_at: `2026-11-${String(index + 1).padStart(2, '0')}` }));

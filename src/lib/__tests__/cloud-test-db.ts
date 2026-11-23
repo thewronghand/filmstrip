@@ -2,11 +2,11 @@ type Row = Record<string, unknown>;
 type Action = 'select' | 'insert' | 'upsert' | 'update' | 'delete';
 type Table = 'cameras' | 'films' | 'logos' | 'photos';
 type Result = { data: Row[] | Row | null; error: Error | null; status: number };
-interface Fault { table: Table; action: Action; afterWrite?: boolean; message: string; status?: number }
+interface Fault { table: Table; action: Action; afterWrite?: boolean; message: string; status?: number; code?: string }
 
 export class CloudTestDb {
   rows: Record<Table, Row[]> = { cameras: [], films: [], logos: [], photos: [] };
-  events: { table: Table; action: Action }[] = [];
+  events: { table: Table; action: Action; columns: string; input: Row | Row[] }[] = [];
   fault: Fault | null = null;
   faults: Fault[] = [];
   readGate?: Promise<void>;
@@ -19,23 +19,25 @@ class Query implements PromiseLike<Result> {
   private filters: ((row: Row) => boolean)[] = [];
   private orders: { field: string; ascending: boolean }[] = [];
   private bounds: [number, number] | null = null;
+  private columns = '*';
   constructor(private db: CloudTestDb, private table: Table) {}
-  select() { return this; }
+  select(columns = '*') { this.columns = columns; return this; }
   insert(input: Row | Row[]) { this.action = 'insert'; this.input = input; return this; }
   upsert(input: Row | Row[]) { this.action = 'upsert'; this.input = input; return this; }
   update(input: Row) { this.action = 'update'; this.input = input; return this; }
   delete() { this.action = 'delete'; return this; }
   eq(field: string, value: unknown) { this.filters.push((row) => row[field] === value); return this; }
+  is(field: string, value: null) { this.filters.push((row) => (row[field] ?? null) === value); return this; }
   in(field: string, values: unknown[]) { this.filters.push((row) => values.includes(row[field])); return this; }
   order(field: string, options: { ascending: boolean }) { this.orders.push({ field, ascending: options.ascending }); return this; }
   range(start: number, end: number) { this.bounds = [start, end]; return this; }
   private execute(single: 'none' | 'single' | 'maybe' = 'none'): Result {
     const { db, table, action } = this;
-    db.events.push({ table, action });
+    db.events.push({ table, action, columns: this.columns, input: this.input });
     const queuedIndex = db.faults.findIndex((item) => item.table === table && item.action === action);
     const fault = queuedIndex >= 0 ? db.faults.splice(queuedIndex, 1)[0] : db.fault?.table === table && db.fault.action === action ? db.fault : null;
     if (fault === db.fault) db.fault = null;
-    if (fault && !fault.afterWrite) return { data: null, error: new Error(fault.message), status: fault.status ?? 400 };
+    if (fault && !fault.afterWrite) return { data: null, error: Object.assign(new Error(fault.message), { code: fault.code }), status: fault.status ?? 400 };
     const matching = (row: Row) => this.filters.every((filter) => filter(row));
     let result = db.rows[table].filter(matching);
     if (action === 'select' && this.orders.length) result.sort((a, b) => {

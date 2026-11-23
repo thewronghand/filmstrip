@@ -1,5 +1,6 @@
 import { loadImage } from '@/lib/download';
 import { editorSnapshot } from '@/lib/album-gallery';
+import { createAlbumPlaceholder, disablePlaceholderColumn, isMissingPlaceholderColumn, placeholderColumnAvailable } from '@/lib/album-placeholder';
 import { parseCaptionLayout } from '@/lib/caption-presets';
 import { loadFrameFonts } from '@/lib/font';
 import { drawFrame } from '@/lib/frame';
@@ -51,6 +52,7 @@ export interface RenderedAlbumImages {
   thumbnail: Blob;
   thumbnailWidth: number;
   thumbnailHeight: number;
+  placeholder: string | null;
 }
 
 export function thumbnailDimensions(width: number, height: number): { width: number; height: number } {
@@ -79,9 +81,11 @@ export async function renderAlbumImages(image: HTMLImageElement, slots: FrameSlo
     if (!thumbnailContext) throw new Error('썸네일을 만들지 못했습니다.');
     thumbnailContext.imageSmoothingQuality = 'high';
     thumbnailContext.drawImage(canvas, 0, 0, thumbnail.width, thumbnail.height);
+    const thumbnailBlob = await canvasJpeg(thumbnailCanvas, 0.85);
+    const placeholder = createAlbumPlaceholder(canvas, layout.width, layout.height, thumbnailCanvas);
     return {
       rendered, renderedWidth: layout.width, renderedHeight: layout.height,
-      thumbnail: await canvasJpeg(thumbnailCanvas, 0.85), thumbnailWidth: thumbnail.width, thumbnailHeight: thumbnail.height,
+      thumbnail: thumbnailBlob, thumbnailWidth: thumbnail.width, thumbnailHeight: thumbnail.height, placeholder,
     };
   } finally {
     canvas.width = 1; canvas.height = 1;
@@ -190,9 +194,18 @@ export async function saveAlbumPhoto(input: SaveAlbumPhoto, onProgress?: (progre
     };
     onProgress?.({ stage: 'database' });
     writeAttempted = true;
-    const result = previous
-      ? await client.from('photos').update(changes).eq('id', id).select('id').single()
-      : await client.from('photos').insert({ ...changes, id, original_key: originalKey, original_width: input.originalWidth, original_height: input.originalHeight, original_mime: input.original.type, original_bytes: input.original.size, original_filename: input.originalFilename ?? null }).select('id').single();
+    const write = (includePlaceholder: boolean) => {
+      const payload = includePlaceholder ? { ...changes, placeholder: input.images.placeholder } : changes;
+      return previous
+        ? client.from('photos').update(payload).eq('id', id).select('id').single()
+        : client.from('photos').insert({ ...payload, id, original_key: originalKey, original_width: input.originalWidth, original_height: input.originalHeight, original_mime: input.original.type, original_bytes: input.original.size, original_filename: input.originalFilename ?? null }).select('id').single();
+    };
+    const includePlaceholder = placeholderColumnAvailable();
+    let result = await write(includePlaceholder);
+    if (includePlaceholder && isMissingPlaceholderColumn(result.error)) {
+      disablePlaceholderColumn();
+      result = await write(false);
+    }
     if (result.error) {
       // Transport failures and gateway timeouts can precede a late DB commit.
       writeRejected = result.status >= 400 && result.status < 500 && result.status !== 408 && result.status !== 429;

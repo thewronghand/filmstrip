@@ -28,6 +28,7 @@ describe('album image rendering', () => {
           encodes.push({ width: this.width, height: this.height, type, quality });
           callback(new Blob(['jpeg'], { type }));
         },
+        toDataURL: () => 'data:image/jpeg;base64,YWJj',
       };
     } });
     const image = { naturalWidth: 6000, naturalHeight: 4000 } as HTMLImageElement;
@@ -40,6 +41,7 @@ describe('album image rendering', () => {
       { width: 1200, height: 884, type: 'image/jpeg', quality: 0.85 },
     ]);
     expect(contexts[1].drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 1200, 884);
-    expect(output).toMatchObject({ renderedWidth: 6000, renderedHeight: 4420, thumbnailWidth: 1200, thumbnailHeight: 884 });
+    expect(contexts[1].drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 24, 18);
+    expect(output).toMatchObject({ renderedWidth: 6000, renderedHeight: 4420, thumbnailWidth: 1200, thumbnailHeight: 884, placeholder: 'data:image/jpeg;base64,YWJj' });
   });
 });

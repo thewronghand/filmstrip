@@ -12,6 +12,7 @@ import { ActionButton } from '@/components/ActionButton';
 import { AlbumDetail } from '@/components/AlbumDetail';
 import { CollageGrid } from '@/components/CollageGrid';
 import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type AlbumPages, type AlbumPagesAction, type PreparedShare } from '@/lib/album-gallery';
+import { backfillAlbumPlaceholder } from '@/lib/album-placeholder';
 import { describeError } from '@/lib/errors';
 import { albumPageLayoutPhotos, CREATE_TILE_ID } from '@/lib/layouts/collage';
 import type { LayoutPhoto } from '@/lib/layouts/types';
@@ -46,19 +47,26 @@ export function reduceOrderedAlbumPages(state: AlbumPages, action: OrderedAlbumA
 const SHARE_READY_MS = 2 * 60 * 1000;
 const THUMBNAIL_RENEW_MS = 55 * 60 * 1000;
 
-function Tile({ item, url, disabled, onView, onOpen, onExport, onDelete, onImageError, onImageLoad }: {
-  item: AlbumItem; url?: string; disabled: boolean; onView: () => void; onOpen: () => void; onExport: () => void; onDelete: () => void; onImageError: () => void; onImageLoad: () => void;
+export function Tile({ item, url, disabled, onView, onOpen, onExport, onDelete, onImageError, onImageLoad }: {
+  item: AlbumItem; url?: string; disabled: boolean; onView: () => void; onOpen: () => void; onExport: () => void; onDelete: () => void; onImageError: () => void; onImageLoad: (image: HTMLImageElement) => void;
 }) {
   const [visibleImage, setVisibleImage] = useState<{ url: string; renewed: boolean } | null>(null);
+  const [nonCorsUrls, setNonCorsUrls] = useState<Set<string>>(() => new Set());
   const visibleUrl = visibleImage?.url ?? '';
   const label = albumPhotoLabel(item);
   const sources = [visibleUrl, url && url !== visibleUrl ? url : ''].filter(Boolean) as string[];
   return <>
+    {item.placeholder && <img className="album-placeholder" src={item.placeholder} alt="" aria-hidden="true" />}
     {/* 서명된 비공개 R2 주소는 이미지 최적화 서버를 통과하지 않는다. */}
     {sources.map((source) => {
       const visible = source === visibleUrl;
       const noTransition = visible ? visibleImage?.renewed : Boolean(visibleImage);
-      return <img key={source} className={`album-image${visible ? '' : ' album-image-pending'}${noTransition ? ' album-image-no-transition' : ''}`} src={source} alt="" width={item.thumbnail_width} height={item.thumbnail_height} onLoad={visible ? undefined : () => { setVisibleImage({ url: source, renewed: Boolean(visibleImage) }); onImageLoad(); }} onError={onImageError} />;
+      const nonCors = nonCorsUrls.has(source);
+      return <img key={`${source}:${nonCors ? 'display' : 'cors'}`} className={`album-image${visible ? '' : ' album-image-pending'}${noTransition ? ' album-image-no-transition' : ''}`} crossOrigin={nonCors ? undefined : 'anonymous'} src={source} alt="" width={item.thumbnail_width} height={item.thumbnail_height} onLoad={visible ? undefined : (event) => { setVisibleImage({ url: source, renewed: Boolean(visibleImage) }); onImageLoad(event.currentTarget); }} onError={() => {
+        // A cached non-CORS response or a CORS configuration error must not hide the photo.
+        if (!nonCors) setNonCorsUrls((current) => new Set(current).add(source));
+        else onImageError();
+      }} />;
     })}
     <button type="button" className="album-view" data-album-photo-id={item.id} aria-label={`앨범 사진 보기: ${label}`} disabled={disabled} onClick={onView} />
     <div className="album-actions">
@@ -253,7 +261,7 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
     if (id === CREATE_TILE_ID) return <button type="button" className="album-create" aria-label="새로 만들기" disabled={createDisabled || moreLoading || actionBusy || sharing} onClick={onCreate}><Icon icon={PlusIcon} /><span>새로 만들기</span></button>;
     const item = byId.get(id);
     if (!item) return null;
-    return <Tile item={item} url={urls[item.thumbnail_key]} disabled={actionsDisabled} onView={() => { if (prepared && prepared.photoId !== item.id) clearPrepared(); setError(''); setDetailId(item.id); }} onOpen={() => editItem(item)} onExport={() => { void prepareExport(item); }} onDelete={() => setDeleteTarget(item)} onImageError={() => retryImage(item.thumbnail_key)} onImageLoad={() => retries.current.delete(item.thumbnail_key)} />;
+    return <Tile item={item} url={urls[item.thumbnail_key]} disabled={actionsDisabled} onView={() => { if (prepared && prepared.photoId !== item.id) clearPrepared(); setError(''); setDetailId(item.id); }} onOpen={() => editItem(item)} onExport={() => { void prepareExport(item); }} onDelete={() => setDeleteTarget(item)} onImageError={() => retryImage(item.thumbnail_key)} onImageLoad={(image) => { retries.current.delete(item.thumbnail_key); backfillAlbumPlaceholder(item, image); }} />;
   }
   return <section ref={section} className="album-section" aria-label="앨범">
     {error && <Banner status="error" title={error} container="section" />}

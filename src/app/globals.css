@@ -136,6 +136,7 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .album-create span { white-space: nowrap; }
 /* 폰처럼 칸이 작으면 라벨을 숨기고 + 아이콘만(aria-label은 유지) */
 @container (max-width: 110px) { .album-create span { display: none; } }
+.album-placeholder { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; filter: blur(12px); transform: scale(1.08); }
 .album-image { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; opacity: 1; transition: opacity 200ms ease; }
 .album-image-pending { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 .album-image-no-transition { transition: none; }

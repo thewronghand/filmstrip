@@ -13,7 +13,7 @@ const preparePhoto = (photo: SavePhoto): PreparedSave => {
   const inputs = { date: '2026-11-23', cameraId: 'none', filmId: 'none', iso: '', aperture: '', shutter: '', photographer: '', overrides: {} };
   return {
     photo, width: 10, height: 10, inputs, snapshot: editorSnapshot(photo.original, inputs, deriveSlots(inputs)),
-    images: { rendered: new Blob(['jpeg'], { type: 'image/jpeg' }), renderedWidth: 10, renderedHeight: 10, thumbnail: new Blob(['thumbnail']), thumbnailWidth: 2, thumbnailHeight: 2 },
+    images: { rendered: new Blob(['jpeg'], { type: 'image/jpeg' }), renderedWidth: 10, renderedHeight: 10, thumbnail: new Blob(['thumbnail']), thumbnailWidth: 2, thumbnailHeight: 2, placeholder: null },
   };
 };
 const preparedRow = (id: string): SaveRow => {
