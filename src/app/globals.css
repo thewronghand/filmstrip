@@ -26,9 +26,12 @@
   *, *:hover { scrollbar-width: auto; scrollbar-color: auto; }
 }
 html, body { margin: 0; min-height: 100%; }
+/* 콜라주는 컨테이너 폭으로 배치하므로, 스크롤바가 생겼다 사라지며 폭이 바뀌면 높이가 다시 바뀌어 무한 반복된다 → 스크롤바 자리를 항상 비워 둔다 */
+html { scrollbar-gutter: stable; }
 body { background: var(--color-background-body); color: var(--color-text-primary); font-family: var(--font-family-body); }
 .app-shell { max-width: 1800px; min-height: 100vh; margin: 0 auto; }
 .site-header { display: flex; align-items: center; min-height: 78px; padding: 0 5.2%; }
+.header-actions { display: flex; gap: 4px; margin-left: auto; }
 .wordmark { display: inline-flex; align-items: baseline; gap: 8px; font-size: 27px; font-weight: 800; letter-spacing: -1px; text-decoration: none; }
 /* Astryx Link가 내용을 span으로 감싸므로 그 span을 가로 정렬한다 */
 .wordmark > span { display: inline-flex; align-items: baseline; gap: 8px; }

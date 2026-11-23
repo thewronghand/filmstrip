@@ -398,7 +398,7 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
   }
 
   return <VStack className="app-shell">
-    <Header onSignOut={onSignOut} />
+    <Header onSignOut={onSignOut} onOpenPresets={() => setPresetsOpen(true)} presetsDisabled={albumBusy || albumOpening} />
     <VStack as="main" className="workspace">
       <Heading level={1} className="visually-hidden">앨범</Heading>
       <AlbumGrid disabled={albumBusy || albumOpening || presetsLoading} createDisabled={albumBusy || albumOpening} changes={albumChanges} onChangeHandled={handleAlbumChange} onCreate={openNewEditor} onOpen={requestOpenAlbum} onDeleted={(id) => { if (photosRef.current.some((item) => item.albumId === id)) { photosRef.current = photosRef.current.map((item) => item.albumId === id ? { ...item, albumId: null, albumSavedSnapshot: undefined } : item); setPhotos(photosRef.current); savedSnapshot.current = null; } }} />
@@ -440,8 +440,9 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
       </div>
       {editorOpen && saveProgress && <div className="album-save-progress" role="status" aria-live="polite"><ProgressBar label={saveProgress.label} value={saveProgress.percent} hasValueLabel={!saveProgress.done && saveProgress.percent !== undefined} isIndeterminate={saveProgress.percent === undefined} variant={saveProgress.done ? 'success' : 'accent'} /></div>}
       <AlertDialog isOpen={Boolean(pendingOpenId) || pendingClose} onOpenChange={(open) => { if (!open) { setPendingClose(false); decideOpen(false); } }} title={pendingClose ? '편집기 닫기' : '사진 열기'} description="저장하지 않은 편집 내용이 사라집니다." actionLabel={pendingClose ? '닫기' : '열기'} cancelLabel="취소" onAction={() => { if (pendingClose) { setPendingClose(false); closeEditor(); } else decideOpen(true); }} />
-      <PresetsDialog isOpen={presetsOpen} onOpenChange={setPresetsOpen} data={presets} loading={presetsLoading} onDataChange={updatePresets} />
     </Dialog>
+    {/* 헤더와 편집기 양쪽에서 여는 프리셋 관리 — 편집기 밖에 두어 단독으로도 열린다 */}
+    <PresetsDialog isOpen={presetsOpen} onOpenChange={setPresetsOpen} data={presets} loading={presetsLoading} onDataChange={updatePresets} />
     {!editorOpen && saveProgress && <div className="album-save-progress" role="status" aria-live="polite"><ProgressBar label={saveProgress.label} value={saveProgress.percent} hasValueLabel={!saveProgress.done && saveProgress.percent !== undefined} isIndeterminate={saveProgress.percent === undefined} variant={saveProgress.done ? 'success' : 'accent'} /></div>}
   </VStack>;
 }
