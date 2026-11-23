@@ -1,159 +1,223 @@
-import * as fflate from 'fflate';
+import { unzipSync } from 'fflate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ downloadBlob: vi.fn(), zip: vi.fn() }));
+const mocks = vi.hoisted(() => ({ downloadBlob: vi.fn() }));
 vi.mock('@/lib/download', () => ({ downloadBlob: mocks.downloadBlob }));
-vi.mock('fflate', async (importOriginal) => {
-  const original = await importOriginal<typeof import('fflate')>();
-  mocks.zip.mockImplementation(original.zip);
-  return { ...original, zip: mocks.zip };
-});
-import { createExportBundle, createZip, exportBatch, startBatchSave, uniqueExportNames, zipFilename, type ExportBundle } from '@/lib/batch-export';
+import { createExportBundle, createFileOutput, exportBatch, shouldPreRenderForShare, startBatchSave, StreamingZip, uniqueExportNames, zipFilename, type ExportBundle } from '@/lib/batch-export';
+import { startZipWorker, type ZipRequest, type ZipResponse } from '@/lib/zip.worker';
 
 const makeBundle = (count: number): ExportBundle => ({
   files: Array.from({ length: count }, (_, index) => new File([`${index}`], `photo-${index}.jpg`, { type: 'image/jpeg' })),
   zipName: 'filmstrip-test.zip',
 });
-const device = (userAgent: string, share: ReturnType<typeof vi.fn>, canShare = vi.fn(() => true)) => {
+const device = (userAgent: string, share?: ReturnType<typeof vi.fn>, canShare?: ReturnType<typeof vi.fn>) => {
   vi.stubGlobal('navigator', { userAgent, platform: 'test', maxTouchPoints: 0, share, canShare });
-  return canShare;
 };
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
-describe('ZIP creation', () => {
-  it('deduplicates names without treating extensions or filename case as distinct', () => {
+class FakeWorker {
+  static instances: FakeWorker[] = [];
+  static failOnAdd = 0;
+  static failOnEnd = false;
+  static hangOnAdd = 0;
+  static hangOnEnd = false;
+  onmessage: ((event: { data: ZipResponse }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onmessageerror: (() => void) | null = null;
+  terminate = vi.fn();
+  private listener: ((event: MessageEvent<ZipRequest>) => void) | null = null;
+  private adds = 0;
+  private failing = false;
+  private hanging = false;
+  postMessage = vi.fn((message: ZipRequest, transfers: Transferable[] = []) => {
+    const cloned = structuredClone(message, { transfer: transfers });
+    if (message.type === 'add') this.adds++;
+    this.hanging = message.type === 'add' && this.adds === FakeWorker.hangOnAdd || message.type === 'end' && FakeWorker.hangOnEnd;
+    if (message.type === 'end' && FakeWorker.failOnEnd) { queueMicrotask(() => this.onerror?.()); return; }
+    this.listener?.({ data: cloned } as MessageEvent<ZipRequest>);
+  });
+  constructor() {
+    FakeWorker.instances.push(this);
+    startZipWorker({
+      addEventListener: (_type, listener) => { this.listener = listener; },
+      postMessage: (message, transfers = []) => {
+        if (this.hanging && (message.type === 'added' || message.type === 'done')) return;
+        if (this.adds === FakeWorker.failOnAdd && this.adds > 0 && message.type === 'chunk') {
+          const cloned = structuredClone(message, { transfer: transfers });
+          if (!this.failing) {
+            this.failing = true;
+            queueMicrotask(() => this.onmessage?.({ data: cloned }));
+            queueMicrotask(() => this.onerror?.());
+          } else queueMicrotask(() => this.onmessage?.({ data: cloned }));
+          return;
+        }
+        if (this.failing) return;
+        const cloned = structuredClone(message, { transfer: transfers });
+        queueMicrotask(() => this.onmessage?.({ data: cloned }));
+      },
+    });
+  }
+}
+
+async function assertArchive(blob: Blob) {
+  expect(blob.type).toBe('application/zip');
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  expect(bytes[8]).toBe(0); expect(bytes[9]).toBe(0);
+  const entries = unzipSync(bytes);
+  expect(Object.keys(entries)).toEqual(['사진-filmstrip.jpg', 'two.jpg']);
+  expect(Array.from(entries['사진-filmstrip.jpg'])).toEqual([0, 1, 2, 255]);
+  expect(new TextDecoder().decode(entries['two.jpg'])).toBe('second');
+}
+async function makeArchive() {
+  const zip = await StreamingZip.create();
+  await zip.add('사진-filmstrip.jpg', new Blob([new Uint8Array([0, 1, 2, 255])]));
+  await zip.add('two.jpg', new Blob(['second']));
+  return zip.finish();
+}
+
+describe('streaming ZIP creation', () => {
+  it('deduplicates names and preserves the timestamp format', () => {
     expect(uniqueExportNames(['a.jpg', 'a.png', 'A.JPG', 'a-2.jpg', 'a.jpg', '/.png'])).toEqual([
       'a-filmstrip.jpg', 'a-filmstrip-2.jpg', 'A-filmstrip-3.jpg', 'a-2-filmstrip.jpg', 'a-filmstrip-4.jpg', '_-filmstrip.jpg',
     ]);
-  });
-  it('uses the asynchronous ZIP API and stores JPEG bytes without compression', async () => {
-    const zip = mocks.zip;
-    const bundle = createExportBundle([{ name: 'one.jpg', blob: new Blob(['first']) }, { name: 'one.png', blob: new Blob(['second']) }]);
-    expect(zip).not.toHaveBeenCalled();
-    expect(bundle.files.map((file) => file.name)).toEqual(['one-filmstrip.jpg', 'one-filmstrip-2.jpg']);
-    const archive = await createZip(bundle.files);
-    expect(zip).toHaveBeenCalledOnce();
-    const bytes = new Uint8Array(await archive.arrayBuffer());
-    expect(bytes[8]).toBe(0); expect(bytes[9]).toBe(0);
-    const entries = fflate.unzipSync(bytes);
-    expect(new TextDecoder().decode(entries['one-filmstrip.jpg'])).toBe('first');
-    expect(new TextDecoder().decode(entries['one-filmstrip-2.jpg'])).toBe('second');
     expect(zipFilename(new Date(2026, 10, 23, 7, 5))).toBe('filmstrip-20261123-0705.zip');
   });
-  it('transfers ZIP inputs to the worker and terminates it after its response', async () => {
-    class FakeWorker {
-      static instances: FakeWorker[] = [];
-      onmessage: ((event: { data: { ready: true } | { data: ArrayBuffer } }) => void) | null = null;
-      onerror: (() => void) | null = null;
-      onmessageerror: (() => void) | null = null;
-      terminate = vi.fn();
-      postMessage = vi.fn((message: { entries: { name: string; data: ArrayBuffer }[] }, transfers: ArrayBuffer[]) => {
-        expect(transfers).toEqual(message.entries.map((entry) => entry.data));
-        const input = Object.fromEntries(message.entries.map((entry) => [entry.name, new Uint8Array(entry.data)]));
-        const data = fflate.zipSync(input, { level: 0 }).buffer as ArrayBuffer;
-        queueMicrotask(() => this.onmessage?.({ data: { data } }));
-      });
-      constructor() {
-        FakeWorker.instances.push(this);
-        queueMicrotask(() => this.onmessage?.({ data: { ready: true } }));
-      }
-    }
+  it('streams transferred inputs and output chunks through the worker', async () => {
+    FakeWorker.instances = []; FakeWorker.failOnAdd = 0; FakeWorker.failOnEnd = false; FakeWorker.hangOnAdd = 0; FakeWorker.hangOnEnd = false;
     vi.stubGlobal('Worker', FakeWorker);
-    const files = makeBundle(2).files;
-    const archive = await createZip(files);
-    expect(Object.keys(fflate.unzipSync(new Uint8Array(await archive.arrayBuffer())))).toEqual(files.map((file) => file.name));
-    expect(FakeWorker.instances[0].postMessage).toHaveBeenCalledOnce();
-    expect(FakeWorker.instances[0].terminate).toHaveBeenCalledOnce();
-    expect(mocks.zip).not.toHaveBeenCalled();
+    await assertArchive(await makeArchive());
+    const worker = FakeWorker.instances[0];
+    expect(worker.postMessage).toHaveBeenCalledTimes(3);
+    for (const [message, transfers] of worker.postMessage.mock.calls.slice(0, 2)) {
+      expect(message.type).toBe('add');
+      if (message.type === 'add') expect(transfers).toEqual([message.data]);
+    }
+    expect(worker.terminate).toHaveBeenCalledOnce();
   });
-  it('uses the callback ZIP API when a worker cannot be started', async () => {
-    class UnavailableWorker { constructor() { throw new Error('blocked'); } }
-    vi.stubGlobal('Worker', UnavailableWorker);
-    const archive = await createZip(makeBundle(2).files);
-    expect(Object.keys(fflate.unzipSync(new Uint8Array(await archive.arrayBuffer())))).toHaveLength(2);
-    expect(mocks.zip).toHaveBeenCalledOnce();
+  it.each(['startup', 'add', 'end'])('falls back to the main thread after a worker %s failure', async (failure) => {
+    FakeWorker.instances = []; FakeWorker.failOnAdd = failure === 'add' ? 2 : 0; FakeWorker.failOnEnd = failure === 'end'; FakeWorker.hangOnAdd = 0; FakeWorker.hangOnEnd = false;
+    if (failure === 'startup') vi.stubGlobal('Worker', class { constructor() { throw new Error('blocked'); } });
+    else vi.stubGlobal('Worker', FakeWorker);
+    await assertArchive(await makeArchive());
+    if (failure !== 'startup') expect(FakeWorker.instances[0].terminate).toHaveBeenCalledOnce();
+  });
+  it.each(['add', 'end'])('terminates and rebuilds existing entries when the worker hangs during %s', async (phase) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    FakeWorker.instances = []; FakeWorker.failOnAdd = 0; FakeWorker.failOnEnd = false;
+    FakeWorker.hangOnAdd = phase === 'add' ? 2 : 0; FakeWorker.hangOnEnd = phase === 'end';
+    vi.stubGlobal('Worker', FakeWorker);
+    const zip = await StreamingZip.create();
+    await zip.add('사진-filmstrip.jpg', new Blob([new Uint8Array([0, 1, 2, 255])]));
+    if (phase === 'end') await zip.add('two.jpg', new Blob(['second']));
+    const pending = phase === 'add' ? zip.add('two.jpg', new Blob(['second'])) : zip.finish();
+    for (let i = 0; i < 10 && FakeWorker.instances[0].postMessage.mock.calls.length < (phase === 'add' ? 2 : 3); i++) await Promise.resolve();
+    expect(FakeWorker.instances[0].postMessage).toHaveBeenCalledTimes(phase === 'add' ? 2 : 3);
+    await vi.advanceTimersByTimeAsync(30_000);
+    const result = await pending;
+    const archive = phase === 'add' ? await zip.finish() : result as Blob;
+    await assertArchive(archive);
+    expect(FakeWorker.instances[0].terminate).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('rebuilds entries if a worker fails between requests', async () => {
+    FakeWorker.instances = []; FakeWorker.failOnAdd = 0; FakeWorker.failOnEnd = false; FakeWorker.hangOnAdd = 0; FakeWorker.hangOnEnd = false;
+    vi.stubGlobal('Worker', FakeWorker);
+    const zip = await StreamingZip.create();
+    await zip.add('사진-filmstrip.jpg', new Blob([new Uint8Array([0, 1, 2, 255])]));
+    FakeWorker.instances[0].onerror?.();
+    await zip.add('two.jpg', new Blob(['second']));
+    await assertArchive(await zip.finish());
+    expect(FakeWorker.instances[0].terminate).toHaveBeenCalledOnce();
+  });
+  it('does not download when the save becomes inactive during ZIP finalization', async () => {
+    let active = true;
+    const output = await createFileOutput(2, () => active);
+    await output.add('one.jpg', new Blob(['one']));
+    const finish = output.finish();
+    active = false;
+    await finish; output.dispose();
+    expect(mocks.downloadBlob).not.toHaveBeenCalled();
+  });
+  it('does not download an archive when no photos were added', async () => {
+    const output = await createFileOutput(3);
+    await output.finish(); output.dispose();
+    expect(mocks.downloadBlob).not.toHaveBeenCalled();
+  });
+  it('downloads a single photo as JPEG and a one-photo retry from a batch as ZIP', async () => {
+    const jpeg = new Blob(['jpeg'], { type: 'image/jpeg' });
+    const single = await createFileOutput(1);
+    await single.add('one.jpg', jpeg); await single.finish(); single.dispose();
+    expect(mocks.downloadBlob).toHaveBeenCalledWith(jpeg, 'one.jpg');
+    const retry = await createFileOutput(3);
+    await retry.add('사진.jpg', jpeg); await retry.finish(); retry.dispose();
+    const [archive, name] = mocks.downloadBlob.mock.calls[1] as [Blob, string];
+    expect(name).toMatch(/\.zip$/);
+    const contents = unzipSync(new Uint8Array(await archive.arrayBuffer()));
+    expect(Object.keys(contents)).toEqual(['사진.jpg']);
+    expect(new TextDecoder().decode(contents['사진.jpg'])).toBe('jpeg');
+  });
+  it('terminates a worker that fails the five second startup deadline', async () => {
+    vi.useFakeTimers();
+    class SilentWorker { static last: SilentWorker; terminate = vi.fn(); constructor() { SilentWorker.last = this; } }
+    vi.stubGlobal('Worker', SilentWorker);
+    const opening = StreamingZip.create();
+    await vi.advanceTimersByTimeAsync(5000);
+    const zip = await opening;
+    expect(SilentWorker.last.terminate).toHaveBeenCalledOnce();
+    await zip.add('test.jpg', new Blob(['x']));
+    expect(Object.keys(unzipSync(new Uint8Array(await (await zip.finish()).arrayBuffer())))).toEqual(['test.jpg']);
+    vi.useRealTimers();
   });
 });
 
 describe('batch export', () => {
-  it.each([1, 10])('shares %i phone files synchronously before album upload without creating a ZIP', async (count) => {
-    const zip = mocks.zip;
-    const compress = vi.fn();
+  it('pre-renders only for phone sharing with both functions and at most ten photos', () => {
+    const share = vi.fn(() => Promise.resolve()); const canShare = vi.fn(() => true);
+    device('iPhone', share, canShare);
+    expect(shouldPreRenderForShare(1)).toBe(true);
+    expect(shouldPreRenderForShare(10)).toBe(true);
+    expect(shouldPreRenderForShare(11)).toBe(false);
+    expect(canShare).not.toHaveBeenCalled();
+    device('iPhone', undefined, canShare); expect(shouldPreRenderForShare(2)).toBe(false);
+    device('iPhone', share, undefined); expect(shouldPreRenderForShare(2)).toBe(false);
+    device('Macintosh', share, canShare); expect(shouldPreRenderForShare(2)).toBe(false);
+  });
+  it.each([1, 10])('shares %i phone files synchronously before album upload', async (count) => {
     const calls: string[] = []; let tick = false;
     const share = vi.fn(() => { expect(tick).toBe(false); calls.push('share'); return Promise.resolve(); });
-    const canShare = device('iPhone', share);
+    const canShare = vi.fn(() => true); device('iPhone', share, canShare);
     const upload = vi.fn(() => { calls.push('album'); return Promise.resolve('done'); });
     const bundle = makeBundle(count);
     void Promise.resolve().then(() => { tick = true; });
-    const result = startBatchSave({ album: true, file: true }, bundle, upload, compress);
+    const result = startBatchSave({ album: true, file: true }, bundle, upload);
     expect(calls).toEqual(['share', 'album']);
     expect(canShare).toHaveBeenCalledWith({ files: bundle.files });
     expect(share).toHaveBeenCalledWith({ files: bundle.files });
-    expect(await result.exportResult).toBe('shared');
-    expect(await result.albumResult).toBe('done');
-    expect(zip).not.toHaveBeenCalled(); expect(compress).not.toHaveBeenCalled();
+    expect(await result.exportResult).toBe('shared'); expect(await result.albumResult).toBe('done');
   });
-  it('creates ZIP only after completion for phones over ten and unsupported sharing', async () => {
-    const zip = mocks.zip; const compress = vi.fn();
-    const share = vi.fn(() => Promise.resolve());
-    const canShare = device('Android', share);
-    const tooMany = makeBundle(11);
-    const result = exportBatch(tooMany, compress);
-    expect(compress).toHaveBeenCalledOnce();
-    expect(await result).toBe('downloaded');
-    expect(canShare).not.toHaveBeenCalled();
-    expect(mocks.downloadBlob).toHaveBeenCalledWith(expect.any(Blob), tooMany.zipName);
-    device('Android', share, vi.fn(() => false));
-    const unsupported = makeBundle(2);
-    expect(await exportBatch(unsupported, compress)).toBe('downloaded');
-    expect(mocks.downloadBlob).toHaveBeenCalledWith(expect.any(Blob), unsupported.zipName);
-    expect(zip).toHaveBeenCalledTimes(2);
-    expect(share).not.toHaveBeenCalled();
-  });
-  it.each(['Macintosh', 'iPhone'])('downloads one JPG on %s when sharing is unavailable', async (userAgent) => {
-    const zip = mocks.zip;
-    const share = vi.fn(() => Promise.resolve());
-    device(userAgent, share, vi.fn(() => false));
+  it('downloads one JPG when sharing is unavailable', async () => {
+    const share = vi.fn(() => Promise.resolve()); device('iPhone', share, vi.fn(() => false));
     const one = makeBundle(1);
     expect(await exportBatch(one)).toBe('downloaded');
     expect(mocks.downloadBlob).toHaveBeenCalledWith(one.files[0], one.files[0].name);
-    expect(share).not.toHaveBeenCalled(); expect(zip).not.toHaveBeenCalled();
+    expect(share).not.toHaveBeenCalled();
   });
-  it('downloads multiple desktop files as ZIP', async () => {
-    device('Macintosh', vi.fn());
-    const bundle = makeBundle(2);
+  it('builds a ZIP when canShare rejects the files or a share fails', async () => {
+    const share = vi.fn(() => Promise.reject(new DOMException('denied', 'NotAllowedError')));
+    device('iPhone', share, vi.fn(() => false));
+    const bundle = createExportBundle([{ name: 'one.jpg', blob: new Blob(['first']) }, { name: 'two.jpg', blob: new Blob(['second']) }]);
     expect(await exportBatch(bundle)).toBe('downloaded');
-    expect(mocks.downloadBlob).toHaveBeenCalledWith(expect.any(Blob), bundle.zipName);
+    expect(share).not.toHaveBeenCalled();
+    device('iPhone', share, vi.fn(() => true));
+    expect(await exportBatch(bundle)).toBe('downloaded');
+    expect(share).toHaveBeenCalledOnce();
+    expect(mocks.downloadBlob).toHaveBeenCalledTimes(2);
   });
-  it('falls back to one JPG after NotAllowedError while continuing the upload', async () => {
-    const zip = mocks.zip;
-    device('iPhone', vi.fn(() => Promise.reject(new DOMException('denied', 'NotAllowedError'))));
-    const bundle = makeBundle(1); const upload = vi.fn(() => Promise.resolve());
-    const result = startBatchSave({ album: true, file: true }, bundle, upload);
-    expect(upload).toHaveBeenCalledOnce();
-    expect(await result.exportResult).toBe('downloaded');
-    expect(mocks.downloadBlob).toHaveBeenCalledWith(bundle.files[0], bundle.files[0].name);
-    expect(zip).not.toHaveBeenCalled();
-  });
-  it('builds a ZIP only after a multi-file share is rejected', async () => {
-    const zip = mocks.zip; const compress = vi.fn();
-    let rejectShare!: (error: Error) => void;
-    device('iPhone', vi.fn(() => new Promise((_resolve, reject) => { rejectShare = reject; })));
-    const bundle = makeBundle(2);
-    const result = exportBatch(bundle, compress);
-    expect(zip).not.toHaveBeenCalled(); expect(compress).not.toHaveBeenCalled();
-    rejectShare(new DOMException('denied', 'NotAllowedError'));
-    expect(await result).toBe('downloaded');
-    expect(compress).toHaveBeenCalledOnce(); expect(zip).toHaveBeenCalledOnce();
-    expect(mocks.downloadBlob).toHaveBeenCalledWith(expect.any(Blob), bundle.zipName);
-  });
-  it('treats AbortError as cancellation and keeps uploading', async () => {
-    const zip = mocks.zip;
-    device('iPhone', vi.fn(() => Promise.reject(new DOMException('cancelled', 'AbortError'))));
+  it('treats AbortError as cancellation and continues the album upload', async () => {
+    device('iPhone', vi.fn(() => Promise.reject(new DOMException('cancelled', 'AbortError'))), vi.fn(() => true));
     const upload = vi.fn(() => Promise.resolve());
     const result = startBatchSave({ album: true, file: true }, makeBundle(2), upload);
-    expect(upload).toHaveBeenCalledOnce();
-    expect(await result.exportResult).toBe('cancelled');
-    expect(mocks.downloadBlob).not.toHaveBeenCalled(); expect(zip).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledOnce(); expect(await result.exportResult).toBe('cancelled');
+    expect(mocks.downloadBlob).not.toHaveBeenCalled();
   });
 });

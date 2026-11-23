@@ -24,6 +24,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type DragEvent, type RefObject } from 'react';
 import { ActionButton } from '@/components/ActionButton';
 import { AlbumGrid, albumSaveChange, type AlbumGridChange } from '@/components/AlbumGrid';
+import { AlbumLoadingPreview, type AlbumPlaceholder } from '@/components/AlbumLoadingPreview';
 import { FloatingField } from '@/components/FloatingField';
 import { Header } from '@/components/Header';
 import { PresetsDialog } from '@/components/PresetsDialog';
@@ -31,7 +32,7 @@ import { SavePopover, type PreparedSave, type SavePhoto } from '@/components/Sav
 import { StripEditor } from '@/components/StripEditor';
 import { describeError } from '@/lib/errors';
 import { loadAlbumPhoto, renderAlbumImages, saveAlbumPhoto, type AlbumInputs } from '@/lib/album';
-import { editorBatchSnapshot, editorSnapshot, hasUnsavedEdits, isAlbumPhotoCurrent, markAlbumPhotoSaved, savedBatchSnapshot, type EditorSnapshot } from '@/lib/album-gallery';
+import { editorBatchSnapshot, editorSnapshot, hasUnsavedEdits, isAlbumPhotoCurrent, markAlbumPhotoSaved, savedBatchSnapshot, type EditorSnapshot, type AlbumItem } from '@/lib/album-gallery';
 import { loadImage } from '@/lib/download';
 import { preventFileNavigation } from '@/lib/drag';
 import { loadFrameFonts } from '@/lib/font';
@@ -66,8 +67,11 @@ interface PreviewProps {
   onLogo: (value: LogoOverride | undefined) => void;
   onReset: (slot: TextSlot | 'logo') => void;
   onError: (message: string) => void;
+  placeholder?: AlbumPlaceholder | null;
+  onPlaceholderLoaded: (url: string) => void;
+  onLayoutReady?: () => void;
 }
-function FramePreview({ image, canvasRef, slots, logo, overrides, hasCameraLogo, hasFilmLogo, onText, onLogo, onReset, onError }: PreviewProps) {
+function FramePreview({ image, canvasRef, slots, logo, overrides, hasCameraLogo, hasFilmLogo, onText, onLogo, onReset, onError, placeholder, onPlaceholderLoaded, onLayoutReady }: PreviewProps) {
   const [layout, setLayout] = useState<FrameLayout | null>(null);
   const entryStyle = useEntryAnimation('fadeIn');
   useEffect(() => {
@@ -83,13 +87,15 @@ function FramePreview({ image, canvasRef, slots, logo, overrides, hasCameraLogo,
       const context = target.getContext('2d');
       if (!context) throw new Error('미리보기를 그릴 수 없습니다.');
       setLayout(drawFrame(context, image, slots, logo, scale));
+      onLayoutReady?.();
     }
     render().catch(() => { if (!cancelled) onError('미리보기를 그릴 수 없습니다. 글꼴과 이미지를 확인해 주세요.'); });
     return () => { cancelled = true; };
-  }, [canvasRef, image, slots, logo, onError]);
+  }, [canvasRef, image, slots, logo, onError, onLayoutReady]);
   const dimensions = calculateLayout(image.naturalWidth, image.naturalHeight);
-  return <VStack className="frame-preview" xstyle={layout ? entryStyle ?? undefined : undefined} style={{ width: `min(100%, ${700 * dimensions.width / dimensions.height}px)`, visibility: layout ? 'visible' : 'hidden' }}>
-    <canvas className="frame-canvas" ref={canvasRef} role="img" aria-label="사진과 캡션 띠 미리보기" />
+  return <VStack className="frame-preview" xstyle={layout ? entryStyle ?? undefined : undefined} style={{ width: `min(100%, ${700 * dimensions.width / dimensions.height}px)`, visibility: layout || placeholder ? 'visible' : 'hidden' }}>
+    {!layout && placeholder && <AlbumLoadingPreview placeholder={placeholder} onLoaded={onPlaceholderLoaded} />}
+    <canvas className="frame-canvas" ref={canvasRef} role="img" aria-label="사진과 캡션 띠 미리보기" style={{ display: layout ? 'block' : 'none' }} />
     {layout && <StripEditor layout={layout} slots={slots} overrides={overrides} hasCameraLogo={hasCameraLogo} hasFilmLogo={hasFilmLogo} onText={onText} onLogo={onLogo} onReset={onReset} />}
   </VStack>;
 }
@@ -125,6 +131,12 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
   const [savePreview, setSavePreview] = useState<{ src: string; width: string; name: string; dimensions: string } | null>(null);
   const [albumBusy, setAlbumBusy] = useState(false);
   const [albumOpening, setAlbumOpening] = useState(false);
+  const [albumPlaceholder, setAlbumPlaceholder] = useState<AlbumPlaceholder | null>(null);
+  // 원본 미리보기가 처음 그려지면 흐린 썸네일 자리 표시는 더 쓰지 않는다(다시 열 때 옛 썸네일이 보이지 않게)
+  const clearAlbumPlaceholder = useCallback(() => setAlbumPlaceholder(null), []);
+  const markAlbumPlaceholderLoaded = useCallback((url: string) => {
+    setAlbumPlaceholder((current) => current?.url === url && !current.loaded ? { ...current, loaded: true } : current);
+  }, []);
   const [albumChanges, setAlbumChanges] = useState<AlbumGridChange[]>([]);
   const [pendingOpenId, setPendingOpenId] = useState<string | null>(null);
   const [pendingClose, setPendingClose] = useState(false);
@@ -248,7 +260,7 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
     photo?.image.removeAttribute('src'); replacePhotos([]); setPhotoLoading(false); savedSnapshot.current = null; batchSaved.current.clear();
     setDate(null); setCameraId('none'); setFilmId('none'); setIso(''); setAperture(''); setShutter('');
     setPhotographer('thewronghand'); setOverrides({}); setLoadedLogo(null); setDragging(false); setMessage('');
-    setSaveOpen(false); setSavePreview(null); setPresetsOpen(false);
+    setSaveOpen(false); setSavePreview(null); setAlbumPlaceholder(null); setPresetsOpen(false);
   }
   function openNewEditor() {
     resetEditor();
@@ -262,11 +274,13 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
     if (hasUnsavedEdits(currentSnapshot, savedSnapshot.current)) { setPendingClose(true); return; }
     closeEditor();
   }
-  async function openAlbumPhoto(id: string) {
+  async function openAlbumPhoto(item: AlbumItem, thumbnailUrl?: string) {
     const sequence = ++photoSequence.current;
-    setAlbumOpening(true); setPhotoLoading(false);
+    const wasOpen = editorOpen;
+    setAlbumPlaceholder({ url: thumbnailUrl, width: item.thumbnail_width, height: item.thumbnail_height });
+    setEditorOpen(true); setAlbumOpening(true); setPhotoLoading(true);
     try {
-      const loaded = await loadAlbumPhoto(id);
+      const loaded = await loadAlbumPhoto(item.id);
       if (sequence !== photoSequence.current) return;
       loaded.image.removeAttribute('src');
       const openedSlots = deriveSlots({ ...loaded.inputs, camera: presets.cameras.find((item) => item.id === loaded.inputs.cameraId), film: presets.films.find((item) => item.id === loaded.inputs.filmId) }, loaded.inputs.overrides);
@@ -277,20 +291,21 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
       setPhotographer(loaded.inputs.photographer); setOverrides(loaded.inputs.overrides); setMessage('');
       savedSnapshot.current = editorBatchSnapshot([loaded.original], loaded.inputs, openedSlots);
       setEditorOpen(true);
-    } catch (error) { if (sequence === photoSequence.current) throw error; }
-    finally { setAlbumOpening(false); }
+    } catch (error) {
+      if (sequence === photoSequence.current) { setAlbumPlaceholder(null); setPhotoLoading(false); if (!wasOpen) setEditorOpen(false); throw error; }
+    } finally { if (sequence === photoSequence.current) setAlbumOpening(false); }
   }
   function decideOpen(open: boolean) {
     setPendingOpenId(null);
     pendingOpenDecision.current?.(open);
     pendingOpenDecision.current = null;
   }
-  async function requestOpenAlbum(id: string) {
+  async function requestOpenAlbum(item: AlbumItem, thumbnailUrl?: string) {
     if (editorOpen && hasUnsavedEdits(currentSnapshot, savedSnapshot.current)) {
-      const confirmed = await new Promise<boolean>((resolve) => { pendingOpenDecision.current = resolve; setPendingOpenId(id); });
+      const confirmed = await new Promise<boolean>((resolve) => { pendingOpenDecision.current = resolve; setPendingOpenId(item.id); });
       if (!confirmed) return;
     }
-    await openAlbumPhoto(id);
+    await openAlbumPhoto(item, thumbnailUrl);
   }
   function finishProgress(label: string) {
     window.clearTimeout(progressTimer.current);
@@ -305,6 +320,7 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
       if (!confirmed) return;
     }
     photoSequence.current += 1;
+    setAlbumPlaceholder(null);
     photo?.image.removeAttribute('src');
     const selected = files.map((file) => ({ id: crypto.randomUUID(), original: file, name: file.name, albumId: null, newId: crypto.randomUUID() }));
     replacePhotos(selected); setPhotoLoading(true); batchSaved.current.clear(); setMessage('');
@@ -396,12 +412,13 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
       <DialogHeader title="편집기" onOpenChange={(open) => { if (!open) requestCloseEditor(); }} />
       <div className="editor-dialog-content">
       <VStack role="status" aria-live="polite">{(message || presetsError) && <Banner status="error" title={message || presetsError} container="section" />}{!message && !presetsError && logoId && failedLogoIds.includes(logoId) && <Banner status="warning" title="로고를 불러오지 못했습니다. 새로고침해 주세요." container="section" />}</VStack>
-      <div inert={saveOpen || albumBusy}>
+      {(albumOpening || Boolean(albumPlaceholder && photoLoading)) && <span role="status" className="visually-hidden">사진 불러오는 중...</span>}
+      <div inert={saveOpen || albumBusy || albumOpening || Boolean(albumPlaceholder && photoLoading)}>
       <FileInput label="사진 선택" isLabelHidden isMultiple ref={fileInput} value={null} accept="image/jpeg,image/png" isDisabled={albumBusy} onChange={(files) => { void choosePhotos(Array.isArray(files) ? files : files ? [files] : []); }} containerClassName="file-picker-control" />
       <Grid className="editor-grid">
         <VStack as="section" className="preview-column" aria-label="미리보기">
           <HStack className={`preview-stage ${dragging ? 'is-dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={onDrop}>
-            {photo && photo.id === selectedId ? <FramePreview key={photo.id} image={photo.image} canvasRef={previewCanvas} slots={slots} logo={activeLogo?.image ?? null} overrides={overrides} hasCameraLogo={Boolean(camera?.logoId)} hasFilmLogo={Boolean(film?.logoId)} onText={(key, value) => setOverrides((previous) => ({ ...previous, [key]: value }))} onLogo={setLogo} onReset={resetSlot} onError={setMessage} /> : saveOpen && savePreview ? <div className="frame-preview" style={{ width: savePreview.width }}><img className="frame-canvas" src={savePreview.src} alt="사진과 캡션 띠 미리보기" /></div> : <HStack className="empty-state"><HStack className="empty-art" aria-hidden="true" /><VStack className="empty-copy" hAlign="start">{photoLoading ? <Spinner size="sm" label="사진 불러오는 중..." /> : <ActionButton label="사진 선택" variant="primary" size="lg" isDisabled={albumBusy} onClick={() => fileInput.current?.click()} />}</VStack></HStack>}
+            {albumOpening && albumPlaceholder ? <AlbumLoadingPreview placeholder={albumPlaceholder} onLoaded={markAlbumPlaceholderLoaded} /> : photo && photo.id === selectedId ? <FramePreview key={photo.id} image={photo.image} canvasRef={previewCanvas} slots={slots} logo={activeLogo?.image ?? null} overrides={overrides} hasCameraLogo={Boolean(camera?.logoId)} hasFilmLogo={Boolean(film?.logoId)} onText={(key, value) => setOverrides((previous) => ({ ...previous, [key]: value }))} onLogo={setLogo} onReset={resetSlot} onError={setMessage} placeholder={albumPlaceholder} onPlaceholderLoaded={markAlbumPlaceholderLoaded} onLayoutReady={clearAlbumPlaceholder} /> : albumPlaceholder && photoLoading ? <AlbumLoadingPreview placeholder={albumPlaceholder} onLoaded={markAlbumPlaceholderLoaded} /> : saveOpen && savePreview ? <div className="frame-preview" style={{ width: savePreview.width }}><img className="frame-canvas" src={savePreview.src} alt="사진과 캡션 띠 미리보기" /></div> : <HStack className="empty-state"><HStack className="empty-art" aria-hidden="true" /><VStack className="empty-copy" hAlign="start">{photoLoading ? <Spinner size="sm" label="사진 불러오는 중..." /> : <ActionButton label="사진 선택" variant="primary" size="lg" isDisabled={albumBusy} onClick={() => fileInput.current?.click()} />}</VStack></HStack>}
           </HStack>
           <HStack className="photo-meta"><Text type="supporting">{photo ? photo.name : savePreview?.name ?? ''}</Text><Text type="supporting">{photo ? `${photo.image.naturalWidth.toLocaleString()} × ${photo.image.naturalHeight.toLocaleString()} px` : savePreview?.dimensions ?? ''}</Text></HStack>
           {photos.length > 1 && <div className="photo-strip" role="group" aria-label="사진 목록">{photos.map((item, index) => <div className="photo-strip-item" key={item.id}>

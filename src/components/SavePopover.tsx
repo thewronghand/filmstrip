@@ -8,7 +8,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { useEffect, useRef, useState } from 'react';
 import { ActionButton } from '@/components/ActionButton';
 import type { AlbumInputs, RenderedAlbumImages } from '@/lib/album';
-import { createExportBundle, isMobileDevice, startBatchSave } from '@/lib/batch-export';
+import { createExportBundle, createFileOutput, isMobileDevice, shouldPreRenderForShare, startBatchSave, uniqueExportNames } from '@/lib/batch-export';
 import { runSequential, type BatchStatus } from '@/lib/batch';
 import { describeError } from '@/lib/errors';
 import { canCompleteSave, DEFAULT_SAVE_TARGETS, readSaveTargets, writeSaveTargets, type ExportResult, type SaveTargets } from '@/lib/save-targets';
@@ -61,13 +61,13 @@ export function initialSaveRows(photos: readonly SavePhoto[], targets: SaveTarge
   return photos.map((photo) => ({ photo, render: photo.albumSaved && !targets.file ? 'done' : 'waiting', upload: photo.albumSaved ? 'done' : 'waiting', exported: false }));
 }
 
-export function rowsToPreRender(rows: readonly SaveRow[], targets: SaveTargets): SaveRow[] {
-  if (!targets.file) return [];
+export function rowsToPreRender(rows: readonly SaveRow[], targets: SaveTargets, shareMode: boolean): SaveRow[] {
+  if (!targets.file || !shareMode) return [];
   return rows.filter((row) => !hasPrepared(row) && !(row.exported && (!targets.album || row.upload === 'done')));
 }
 
-export function readyToSave(rows: readonly SaveRow[], targets: SaveTargets): boolean {
-  if (targets.album && !targets.file) return rows.length > 0;
+export function readyToSave(rows: readonly SaveRow[], targets: SaveTargets, shareMode: boolean): boolean {
+  if (!targets.file || !shareMode) return rows.length > 0;
   return rows.some((row) => hasPrepared(row) || (targets.album && row.upload === 'done'));
 }
 
@@ -96,8 +96,46 @@ export async function runAlbumOnlyQueue(
   }, () => {});
 }
 
+// ZIP에는 한 장을 넣고 필요하면 업로드한 후 결과를 놓는다. 실패한 장은 건너뛴다.
+export async function runFileQueue(
+  ids: readonly string[], getRow: (id: string) => SaveRow | undefined,
+  prepare: (photo: SavePhoto) => Promise<PreparedSave>, upload: (prepared: PreparedSave) => Promise<void>,
+  addFile: (id: string, prepared: PreparedSave) => Promise<void>, targets: SaveTargets, updateStatus: UpdateStatus,
+  isActive: () => boolean = () => true,
+): Promise<string[]> {
+  const added: string[] = [];
+  for (const id of ids) {
+    if (!isActive()) break;
+    const row = getRow(id);
+    if (!row || (row.exported && (!targets.album || row.upload === 'done'))) continue;
+    let prepared: PreparedSave | undefined;
+    updateStatus(id, 'render', 'working');
+    try {
+      prepared = await prepare(row.photo);
+      if (!isActive()) break;
+      if (!row.exported) {
+        await addFile(id, prepared);
+        if (!isActive()) break;
+        added.push(id);
+      }
+      updateStatus(id, 'render', 'done');
+    } catch (error) {
+      if (!isActive()) break;
+      updateStatus(id, 'render', 'failed', undefined, error); continue;
+    }
+    try {
+      if (targets.album && row.upload !== 'done') {
+        updateStatus(id, 'upload', 'working');
+        try { await upload(prepared); if (isActive()) updateStatus(id, 'upload', 'done', undefined, undefined, true); }
+        catch (error) { if (isActive()) updateStatus(id, 'upload', 'failed', undefined, error, true); }
+      }
+    } finally { prepared = undefined; }
+  }
+  return added;
+}
+
 export function shouldCloseEditorAfterSave(targets: SaveTargets, result: ExportResult | 'failed', rows: readonly SaveRow[]): boolean {
-  return targets.album && result !== 'failed' && result !== 'cancelled' && rows.every((row) => row.render === 'done' && row.upload === 'done');
+  return targets.album && result !== 'failed' && result !== 'cancelled' && rows.every((row) => row.render === 'done' && row.upload === 'done' && (!targets.file || row.exported));
 }
 
 export function restoreCancelledExports(rows: SaveRow[], pendingIds: ReadonlySet<string>): SaveRow[] {
@@ -105,18 +143,22 @@ export function restoreCancelledExports(rows: SaveRow[], pendingIds: ReadonlySet
 }
 
 export function shouldCloseFilePopover(targets: SaveTargets, result: ExportResult | 'failed', rows: readonly SaveRow[]): boolean {
-  return !targets.album && result !== 'failed' && result !== 'cancelled' && rows.every((row) => row.render === 'done');
+  return !targets.album && result !== 'failed' && result !== 'cancelled' && rows.every((row) => row.render === 'done' && row.exported);
 }
 
-export function BatchStatusList({ rows, albumOnly = false }: { rows: SaveRow[]; albumOnly?: boolean }) {
-  const readyCount = rows.filter((row) => row.prepared || row.upload === 'done').length;
+function targetsDone(rows: readonly SaveRow[], album: boolean): number {
+  return rows.filter((row) => album ? row.render === 'done' && row.upload === 'done' : row.render === 'failed' || row.render === 'done').length;
+}
+
+export function BatchStatusList({ rows, albumOnly = false, streaming = false, album = false }: { rows: SaveRow[]; albumOnly?: boolean; streaming?: boolean; album?: boolean }) {
+  const readyCount = rows.filter((row) => row.prepared || row.upload !== 'waiting').length;
   const doneCount = rows.filter((row) => row.render === 'done' || row.render === 'failed').length;
   const uploadStarted = rows.some((row) => row.upload !== 'waiting');
   const uploadDone = rows.filter((row) => row.upload === 'done' || row.upload === 'failed').length;
   const rendering = rows.some((row) => row.render === 'waiting' || row.render === 'working');
   const albumOnlyDone = rows.filter((row) => row.render === 'failed' || row.upload === 'done' || row.upload === 'failed').length;
   return <div className="batch-status">
-    <p role="status" aria-live="polite">{albumOnly ? `앨범 처리 ${albumOnlyDone}/${rows.length}` : uploadStarted && !rendering ? `앨범 처리 ${uploadDone}/${readyCount}` : `${doneCount}/${rows.length}`}</p>
+    <p role="status" aria-live="polite">{albumOnly ? `앨범 처리 ${albumOnlyDone}/${rows.length}` : streaming ? `${targetsDone(rows, album)}/${rows.length}` : uploadStarted && !rendering ? `앨범 처리 ${uploadDone}/${readyCount}` : `${doneCount}/${rows.length}`}</p>
     <ol>{rows.map((row) => <li key={row.photo.id}>
       <span className="batch-photo-name">{row.photo.name}{(row.renderError || row.uploadError) && <span className="batch-error">{row.renderError || row.uploadError}</span>}</span>
       <span>{renderLabel[row.render]}{uploadStarted && (row.prepared || row.upload !== 'waiting') ? ` · 앨범 ${uploadLabel[row.upload]}` : ''}</span>
@@ -132,6 +174,7 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
   const [shareCancelled, setShareCancelled] = useState(false);
   const [targets, setTargets] = useState<SaveTargets>(DEFAULT_SAVE_TARGETS);
   const [mobile, setMobile] = useState(false);
+  const [shareMode, setShareMode] = useState(false);
   const rowsRef = useRef<SaveRow[]>([]);
   const busyRef = useRef(false);
   const generation = useRef(0);
@@ -188,10 +231,12 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
     const selectedTargets = loadedTargets.current ? targets : readSaveTargets();
     if (!loadedTargets.current) { setTargets(selectedTargets); loadedTargets.current = true; }
     setMobile(isMobileDevice());
+    const nextShareMode = shouldPreRenderForShare(photos.length);
+    setShareMode(nextShareMode);
     const initial = initialSaveRows(photos, selectedTargets);
     updateRows(() => initial);
     requestAnimationFrame(() => { if (generation.current === current) rootRef.current?.scrollIntoView({ block: 'nearest' }); });
-    const preRender = rowsToPreRender(initial, selectedTargets);
+    const preRender = rowsToPreRender(initial, selectedTargets, nextShareMode);
     if (preRender.length) void renderRows(preRender, current);
   }
   useEffect(() => { closeRef.current = () => changeOpen(false); });
@@ -203,7 +248,8 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
         ? { ...row, prepared: undefined, render: row.upload !== 'done' && row.render === 'done' ? 'waiting' : row.render } : row));
     }
     if (key === 'file' && value) {
-      const missing = rowsToPreRender(rowsRef.current, next);
+      if (!shareMode) updateRows((current) => current.map((row) => !row.exported && row.render === 'done' ? { ...row, render: 'waiting' } : row));
+      const missing = rowsToPreRender(rowsRef.current, next, shareMode);
       if (missing.length) void renderRows(missing, generation.current);
     }
   }
@@ -221,13 +267,52 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
       setWorking(false);
     });
   }
+  function saveFiles(ids: string[]) {
+    if (busyRef.current) return;
+    const current = generation.current;
+    const isActive = () => generation.current === current;
+    const names = uniqueExportNames(rowsRef.current.map((row) => row.photo.name));
+    const nameById = new Map(rowsRef.current.map((row, index) => [row.photo.id, names[index]]));
+    const needsFile = ids.some((id) => !rowsRef.current.find((row) => row.photo.id === id)?.exported);
+    setShareCancelled(false);
+    setWorking(true, '이미지 만드는 중...');
+    void (async () => {
+      const output = needsFile ? await createFileOutput(rowsRef.current.length, isActive) : null;
+      try {
+        if (!isActive()) return;
+        const added = await runFileQueue(ids, (id) => rowsRef.current.find((row) => row.photo.id === id), prepare, upload,
+          async (id, prepared) => {
+            const name = nameById.get(id)!;
+            await output!.add(name, prepared.images.rendered);
+          }, targets, (...args) => { if (isActive()) updateStatus(...args); }, isActive);
+        if (!isActive()) return;
+        await output?.finish(() => { if (generation.current === current) setPhase('압축 마무리 중...'); });
+        if (generation.current === current && added.length) {
+          const exported = new Set(added);
+          updateRows((all) => all.map((row) => exported.has(row.photo.id) ? { ...row, exported: true } : row));
+        }
+        if (generation.current !== current) return;
+        if (shouldCloseEditorAfterSave(targets, 'downloaded', rowsRef.current)) {
+          setWorking(false); changeOpen(false); onAlbumComplete(); return;
+        }
+        if (shouldCloseFilePopover(targets, 'downloaded', rowsRef.current)) {
+          setWorking(false); changeOpen(false); return;
+        }
+      } finally { output?.dispose(); }
+    })().catch((error) => { if (generation.current === current) onError(error); })
+      .finally(() => { if (generation.current === current) setWorking(false); });
+  }
   function complete() {
     if (busyRef.current) return;
     const current = generation.current;
-    const ready = readyToSave(rowsRef.current, targets);
+    const ready = readyToSave(rowsRef.current, targets, shareMode);
     if (!canCompleteSave(targets, false, ready)) return;
     if (targets.album && !targets.file) {
       saveAlbumOnly(rowsRef.current.filter((row) => row.upload !== 'done').map((row) => row.photo.id));
+      return;
+    }
+    if (targets.file && !shareMode) {
+      saveFiles(rowsRef.current.filter((row) => !row.exported || (targets.album && row.upload !== 'done')).map((row) => row.photo.id));
       return;
     }
     const pendingUploadIds = rowsRef.current.filter((row) => hasPrepared(row) && row.upload !== 'done').map((row) => row.photo.id);
@@ -238,6 +323,7 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
     setWorking(true, targets.album ? '앨범에 저장 중...' : '내보내는 중...');
     if (targets.file) updateRows((all) => all.map((row) => row.prepared ? { ...row, exported: true } : row));
     const pendingIds = new Set(pendingExport.map((row) => row.photo.id));
+    pendingExport.length = 0;
     let uploadPending = targets.album;
     // File을 만든 직후 같은 클릭 호출 스택에서 share를 호출하고, 그 다음 업로드를 시작한다.
     const { exportResult, albumResult } = startBatchSave({ ...targets, file: Boolean(bundle) }, bundle, () =>
@@ -246,8 +332,8 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
         if (!row || !hasPrepared(row)) throw new Error('저장할 이미지를 찾을 수 없습니다.');
         return upload(row.prepared);
       }, (id, status, _result, error) => {
-        if (generation.current === current) updateStatus(id, 'upload', status, undefined, error, !targets.file);
-      }), () => { if (generation.current === current) setPhase('압축 중...'); });
+        if (generation.current === current) updateStatus(id, 'upload', status, undefined, error, true);
+      }), () => { if (generation.current === current) setPhase('압축 마무리 중...'); });
     void Promise.all([
       exportResult.then((result) => {
         if (result === 'cancelled') {
@@ -270,23 +356,25 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
         setWorking(false); changeOpen(false); return;
       }
       setWorking(false);
+      const missing = rowsToPreRender(rowsRef.current, targets, shareMode).filter((row) => row.render !== 'failed');
+      if (missing.length) void renderRows(missing, current);
     });
   }
   const hasRenderFailure = rows.some((row) => row.render === 'failed');
   const hasUploadFailure = rows.some((row) => row.upload === 'failed');
   const albumOnly = targets.album && !targets.file;
-  const ready = readyToSave(rows, targets);
+  const ready = readyToSave(rows, targets, shareMode);
 
   return <div ref={rootRef}><Popover label="저장" placement="above" alignment="end" width={340} isEnabled={!disabled || open} isOpen={open} onOpenChange={changeOpen} hasLightDismiss={false} hasEscapeDismiss={false} closeButtonLabel="닫기" content={<div ref={contentRef}><VStack className="save-options" gap={3}>
     <CheckboxInput label={overwrite ? '앨범에 덮어쓰기' : '앨범에 저장하기'} value={targets.album} isDisabled={busy} onChange={(value) => changeTarget('album', value)} />
     <CheckboxInput label="파일로 내보내기" value={targets.file} isDisabled={busy} onChange={(value) => changeTarget('file', value)} />
     {mobile && rows.length > 10 && <Text as="p">10장이 넘으면 ZIP으로 받습니다.</Text>}
-    <BatchStatusList rows={rows} albumOnly={albumOnly} />
+    <BatchStatusList rows={rows} albumOnly={albumOnly} streaming={targets.file && !shareMode} album={targets.album} />
     {busy && <div><Spinner size="sm" label={phase} /></div>}
     {shareCancelled && <Text as="p">공유가 취소됐습니다.</Text>}
     {hasRenderFailure && !albumOnly && <Text as="p">실패한 장을 제외한 성공한 장만 처리합니다.</Text>}
     {albumOnly && (hasRenderFailure || hasUploadFailure) && <ActionButton label="실패한 장 다시 시도" isDisabled={busy} onClick={() => saveAlbumOnly(rowsRef.current.filter((row) => row.upload !== 'done' && (row.render === 'failed' || row.upload === 'failed')).map((row) => row.photo.id))} />}
-    {!albumOnly && hasRenderFailure && <ActionButton label="실패한 장 다시 시도" isDisabled={busy} onClick={() => { void renderRows(rowsRef.current.filter((row) => row.render === 'failed'), generation.current); }} />}
+    {!albumOnly && hasRenderFailure && <ActionButton label="실패한 장 다시 시도" isDisabled={busy} onClick={() => { const failed = rowsRef.current.filter((row) => row.render === 'failed'); if (shareMode) void renderRows(failed, generation.current); else saveFiles(failed.map((row) => row.photo.id)); }} />}
     {!albumOnly && hasUploadFailure && <ActionButton label="실패한 앨범 저장 다시 시도" isDisabled={busy} onClick={complete} />}
     <ActionButton label="완료" variant="primary" isDisabled={!canCompleteSave(targets, busy, ready)} onClick={complete} />
   </VStack></div>}>

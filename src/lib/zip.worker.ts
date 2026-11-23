@@ -1,29 +1,39 @@
-import { zip } from 'fflate';
+import { Zip, ZipPassThrough } from 'fflate';
 
-// STORE 모드의 CRC 계산과 ZIP 조립을 워커에서 실행한다.
-export type ZipEntry = { name: string; data: ArrayBuffer };
-export type ZipRequest = { type: 'filmstrip-zip'; entries: ZipEntry[] };
-export type ZipResponse = { ready: true } | { data: ArrayBuffer } | { error: string };
+export type ZipRequest = { type: 'add'; name: string; data: ArrayBuffer } | { type: 'end' };
+export type ZipResponse = { type: 'ready' } | { type: 'chunk'; data: ArrayBuffer; payload: boolean } | { type: 'added' } | { type: 'done' } | { type: 'error'; message: string };
 
-export function compressZipEntries(entries: ZipEntry[]): Promise<Uint8Array> {
-  const input: Record<string, Uint8Array> = {};
-  for (const entry of entries) input[entry.name] = new Uint8Array(entry.data);
-  return new Promise((resolve, reject) => {
-    zip(input, { level: 0 }, (error, result) => error ? reject(error) : resolve(result));
-  });
+interface ZipWorkerScope {
+  addEventListener: (type: 'message', listener: (event: MessageEvent<ZipRequest>) => void) => void;
+  postMessage: (message: ZipResponse, transfer?: Transferable[]) => void;
 }
 
-if (!('document' in globalThis) && 'importScripts' in globalThis) {
-  const workerScope = globalThis as unknown as {
-    addEventListener: (type: 'message', listener: (event: MessageEvent<ZipRequest>) => void) => void;
-    postMessage: (message: ZipResponse, transfer?: Transferable[]) => void;
-  };
-  workerScope.addEventListener('message', (event) => {
-    if (event.data.type !== 'filmstrip-zip') return;
-    void compressZipEntries(event.data.entries).then((bytes) => {
-      const data = bytes.buffer as ArrayBuffer;
-      workerScope.postMessage({ data }, [data]);
-    }).catch((error: unknown) => workerScope.postMessage({ error: error instanceof Error ? error.message : 'ZIP을 만들지 못했습니다.' }));
+// 워커는 한 장씩 받아 STORE 방식으로 내보내며 완성된 청크의 소유권을 메인으로 넘긴다.
+export function startZipWorker(scope: ZipWorkerScope) {
+  let input: Uint8Array | undefined;
+  const zip = new Zip((error, chunk, final) => {
+    if (error) { scope.postMessage({ type: 'error', message: error.message }); return; }
+    const payload = chunk === input;
+    const data = chunk.byteOffset === 0 && chunk.byteLength === chunk.buffer.byteLength
+      ? chunk.buffer as ArrayBuffer : chunk.slice().buffer as ArrayBuffer;
+    scope.postMessage({ type: 'chunk', data, payload }, [data]);
+    if (final) scope.postMessage({ type: 'done' });
   });
-  workerScope.postMessage({ ready: true });
+  scope.addEventListener('message', (event) => {
+    try {
+      if (event.data.type === 'end') { zip.end(); return; }
+      input = new Uint8Array(event.data.data);
+      const entry = new ZipPassThrough(event.data.name);
+      zip.add(entry);
+      entry.push(input, true);
+      input = undefined;
+      scope.postMessage({ type: 'added' });
+    } catch (error) {
+      input = undefined;
+      scope.postMessage({ type: 'error', message: error instanceof Error ? error.message : 'ZIP을 만들지 못했습니다.' });
+    }
+  });
+  scope.postMessage({ type: 'ready' });
 }
+
+if (!('document' in globalThis) && 'importScripts' in globalThis) startZipWorker(globalThis as unknown as ZipWorkerScope);

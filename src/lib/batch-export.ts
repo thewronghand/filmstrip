@@ -1,12 +1,14 @@
-// 파일 내보내기는 클릭에서 동기 공유하려고 완성 JPEG를 모으고, 앨범만 저장할 때는 한 장씩 처리한다.
-// 폰 공유는 최대 10장이며, 파일 내보내기의 JPEG 전체 용량에는 별도 상한이 없다.
+// 폰 공유(최대 10장)만 완성 JPEG를 미리 렌더해 보관하고, ZIP·앨범은 한 장씩 처리한다.
+import { Zip, ZipPassThrough } from 'fflate';
 import { isMobileShareDevice } from '@/lib/album-gallery';
 import { downloadBlob } from '@/lib/download';
 import type { ExportResult, SaveTargets } from '@/lib/save-targets';
-import { compressZipEntries, type ZipEntry, type ZipRequest, type ZipResponse } from '@/lib/zip.worker';
+import type { ZipRequest, ZipResponse } from '@/lib/zip.worker';
 
 export interface ExportImage { name: string; blob: Blob }
 export interface ExportBundle { files: File[]; zipName: string }
+
+const ZIP_RESPONSE_TIMEOUT_MS = 30_000;
 
 export function uniqueExportNames(names: readonly string[]): string[] {
   const used = new Set<string>();
@@ -32,47 +34,180 @@ export function createExportBundle(images: readonly ExportImage[]): ExportBundle
   return { files: images.map((image, i) => new File([image.blob], names[i], { type: 'image/jpeg' })), zipName: zipFilename() };
 }
 
-async function readEntries(files: readonly File[]): Promise<ZipEntry[]> {
-  const entries: ZipEntry[] = [];
-  for (const file of files) entries.push({ name: file.name, data: await file.arrayBuffer() });
-  return entries;
-}
-
-async function zipInWorker(files: readonly File[]): Promise<Uint8Array> {
-  const worker = new Worker(new URL('./zip.worker.ts', import.meta.url), { type: 'module' });
-  let startupTimer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const ready = new Promise<void>((resolve, reject) => {
-      startupTimer = setTimeout(() => reject(new Error('ZIP 워커를 시작하지 못했습니다.')), 5000);
-      worker.onmessage = (event: MessageEvent<ZipResponse>) => {
-        if ('ready' in event.data) { clearTimeout(startupTimer); resolve(); }
-      };
-      worker.onerror = () => { clearTimeout(startupTimer); reject(new Error('ZIP 워커를 시작하지 못했습니다.')); };
-    });
-    const [entries] = await Promise.all([readEntries(files), ready]);
-    return await new Promise((resolve, reject) => {
-      worker.onmessage = (event: MessageEvent<ZipResponse>) => {
-        if ('error' in event.data) reject(new Error(event.data.error));
-        else if ('data' in event.data) resolve(new Uint8Array(event.data.data));
-      };
-      worker.onerror = () => reject(new Error('ZIP을 만들지 못했습니다.'));
-      worker.onmessageerror = () => reject(new Error('ZIP을 만들지 못했습니다.'));
-      worker.postMessage({ type: 'filmstrip-zip', entries } satisfies ZipRequest, entries.map((entry) => entry.data));
-    });
-  } finally { clearTimeout(startupTimer); worker.terminate(); }
-}
-
-export async function createZip(files: readonly File[]): Promise<Blob> {
-  let bytes: Uint8Array;
-  if (typeof Worker === 'function') {
-    try { bytes = await zipInWorker(files); }
-    catch { bytes = await compressZipEntries(await readEntries(files)); }
-  } else bytes = await compressZipEntries(await readEntries(files));
-  return new Blob([bytes as BlobPart], { type: 'application/zip' });
-}
-
 export function isMobileDevice(): boolean {
   return isMobileShareDevice(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
+}
+
+export function shouldPreRenderForShare(count: number): boolean {
+  return isMobileDevice() && count <= 10 && typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+}
+
+/** 완성된 ZIP 청크만 보관한다. 워커 실패 시 이 청크의 JPEG 바이트를 이용해 메인에서 이어 만든다. */
+export class StreamingZip {
+  private chunks: Uint8Array<ArrayBuffer>[] = [];
+  private entries: { name: string; data: Uint8Array<ArrayBuffer> }[] = [];
+  private worker: Worker | null = null;
+  private zip: Zip | null = null;
+  private pending: { resolve: () => void; reject: (error: Error) => void } | null = null;
+  private payload: Uint8Array<ArrayBuffer> | null = null;
+  private failed: Error | null = null;
+
+  static async create(): Promise<StreamingZip> {
+    const stream = new StreamingZip();
+    if (typeof Worker === 'function') {
+      try { await stream.startWorker(); return stream; }
+      catch { stream.stopWorker(); }
+    }
+    stream.startFallback();
+    return stream;
+  }
+
+  private async startWorker(): Promise<void> {
+    const worker = new Worker(new URL('./zip.worker.ts', import.meta.url), { type: 'module' });
+    this.worker = worker;
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('ZIP 워커를 시작하지 못했습니다.')), 5000);
+      worker.onmessage = (event: MessageEvent<ZipResponse>) => {
+        if (event.data.type === 'ready') { clearTimeout(timer); resolve(); }
+        else if (event.data.type === 'error') { clearTimeout(timer); reject(new Error(event.data.message)); }
+      };
+      worker.onerror = worker.onmessageerror = () => { clearTimeout(timer); reject(new Error('ZIP 워커를 시작하지 못했습니다.')); };
+    });
+    worker.onmessage = (event: MessageEvent<ZipResponse>) => {
+      if (this.worker !== worker) return;
+      const message = event.data;
+      if (message.type === 'chunk') {
+        const bytes = new Uint8Array(message.data);
+        this.chunks.push(bytes);
+        if (message.payload) this.payload = bytes;
+      } else if (message.type === 'added' || message.type === 'done') {
+        this.pending?.resolve(); this.pending = null;
+      } else if (message.type === 'error') this.workerFailed(new Error(message.message));
+    };
+    worker.onerror = worker.onmessageerror = () => { if (this.worker === worker) this.workerFailed(new Error('ZIP 워커가 중단됐습니다.')); };
+  }
+
+  private workerFailed(error: Error) {
+    this.failed = error;
+    this.pending?.reject(error);
+    this.pending = null;
+    this.stopWorker();
+  }
+
+  private stopWorker() {
+    const worker = this.worker;
+    this.worker = null;
+    if (worker) { worker.onmessage = null; worker.onerror = null; worker.onmessageerror = null; worker.terminate(); }
+  }
+
+  private startFallback() {
+    this.chunks = [];
+    this.zip = new Zip((error, chunk) => {
+      if (error) throw error;
+      this.chunks.push(chunk as Uint8Array<ArrayBuffer>);
+    });
+    for (const entry of this.entries) this.addToFallback(entry.name, entry.data);
+    this.entries = [];
+  }
+
+  private addToFallback(name: string, data: Uint8Array<ArrayBuffer>) {
+    const entry = new ZipPassThrough(name);
+    this.zip!.add(entry);
+    entry.push(data, true);
+  }
+
+  private async send(message: ZipRequest, transfer: Transferable[] = []): Promise<void> {
+    if (this.failed) throw this.failed;
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => this.workerFailed(new Error('ZIP 워커 응답 시간이 초과됐습니다.')), ZIP_RESPONSE_TIMEOUT_MS);
+      this.pending = {
+        resolve: () => { clearTimeout(timer); resolve(); },
+        reject: (error) => { clearTimeout(timer); reject(error); },
+      };
+      try { this.worker!.postMessage(message, transfer); }
+      catch (error) { this.workerFailed(error instanceof Error ? error : new Error('ZIP 워커에 전송하지 못했습니다.')); }
+    });
+  }
+
+  async add(name: string, blob: Blob): Promise<void> {
+    if (!this.worker) {
+      if (!this.zip) this.startFallback();
+      this.addToFallback(name, new Uint8Array(await blob.arrayBuffer())); return;
+    }
+    const checkpoint = this.chunks.length;
+    this.payload = null;
+    try {
+      const data = await blob.arrayBuffer();
+      await this.send({ type: 'add', name, data }, [data]);
+      if (!this.payload) throw new Error('ZIP 이미지 데이터를 받지 못했습니다.');
+      this.entries.push({ name, data: this.payload });
+      this.payload = null;
+    } catch {
+      this.chunks.length = checkpoint;
+      this.payload = null;
+      this.stopWorker();
+      this.startFallback();
+      this.addToFallback(name, new Uint8Array(await blob.arrayBuffer()));
+    }
+  }
+
+  async finish(): Promise<Blob> {
+    if (this.worker) {
+      const checkpoint = this.chunks.length;
+      try { await this.send({ type: 'end' }); }
+      catch {
+        this.chunks.length = checkpoint;
+        this.stopWorker();
+        this.startFallback();
+        this.zip!.end();
+      }
+    } else {
+      if (!this.zip) this.startFallback();
+      this.zip!.end();
+    }
+    this.stopWorker();
+    const blob = new Blob(this.chunks, { type: 'application/zip' });
+    this.chunks = []; this.entries = []; this.zip = null;
+    return blob;
+  }
+
+  dispose() { this.stopWorker(); this.chunks = []; this.entries = []; this.zip = null; this.payload = null; }
+}
+
+export async function createFileOutput(photoCount: number, isActive: () => boolean = () => true): Promise<{
+  add: (name: string, blob: Blob) => Promise<void>;
+  finish: (onCompress?: () => void) => Promise<void>;
+  dispose: () => void;
+}> {
+  const zip = photoCount > 1 ? await StreamingZip.create() : null;
+  let added = 0;
+  return {
+    async add(name, blob) {
+      if (!isActive()) return;
+      if (zip) await zip.add(name, blob);
+      else downloadBlob(blob, name);
+      if (isActive()) added++;
+    },
+    async finish(onCompress) {
+      if (zip && added && isActive()) {
+        onCompress?.();
+        const archive = await zip.finish();
+        if (isActive()) downloadBlob(archive, zipFilename());
+      }
+    },
+    dispose() { zip?.dispose(); },
+  };
+}
+
+async function downloadBundle(bundle: ExportBundle, onCompress?: () => void): Promise<ExportResult> {
+  if (bundle.files.length === 1) { downloadBlob(bundle.files[0], bundle.files[0].name); return 'downloaded'; }
+  const zip = await StreamingZip.create();
+  try {
+    for (const file of bundle.files) await zip.add(file.name, file);
+    onCompress?.();
+    downloadBlob(await zip.finish(), bundle.zipName);
+    return 'downloaded';
+  } finally { zip.dispose(); }
 }
 
 /** 클릭 처리 중 호출: 공유 또는 다운로드를 시작한 다음 앨범 업로드를 시작한다. */
@@ -88,20 +223,13 @@ export function startBatchSave<T>(targets: SaveTargets, bundle: ExportBundle | n
 }
 
 export function exportBatch(bundle: ExportBundle, onCompress?: () => void): Promise<ExportResult> {
-  function download(): Promise<ExportResult> {
-    if (bundle.files.length === 1) {
-      try { downloadBlob(bundle.files[0], bundle.files[0].name); return Promise.resolve('downloaded'); }
-      catch (error) { return Promise.reject(error); }
-    }
-    onCompress?.();
-    return createZip(bundle.files).then((blob) => { downloadBlob(blob, bundle.zipName); return 'downloaded' as const; });
-  }
+  const download = () => downloadBundle(bundle, onCompress);
   const fallback = (error: unknown): Promise<ExportResult> => {
     if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return Promise.resolve('cancelled');
     return download();
   };
   let canShare = false;
-  if (isMobileDevice() && bundle.files.length <= 10 && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
+  if (shouldPreRenderForShare(bundle.files.length)) {
     try { canShare = navigator.canShare({ files: bundle.files }); } catch { /* 파일로 받는다. */ }
   }
   if (canShare) {

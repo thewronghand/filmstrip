@@ -18,7 +18,7 @@ import type { LayoutPhoto } from '@/lib/layouts/types';
 import { requestDownloadUrls } from '@/lib/storage';
 
 export interface AlbumGridChange extends AlbumChange { afterId?: string; beforeId?: string }
-interface Props { disabled: boolean; createDisabled: boolean; changes: AlbumGridChange[]; onChangeHandled: (sequence: number) => void; onCreate: () => void; onOpen: (id: string) => Promise<void>; onDeleted: (id: string) => void }
+interface Props { disabled: boolean; createDisabled: boolean; changes: AlbumGridChange[]; onChangeHandled: (sequence: number) => void; onCreate: () => void; onOpen: (item: AlbumItem, thumbnailUrl?: string) => Promise<void>; onDeleted: (id: string) => void }
 
 // 저장 알림은 한 장당 한 건만 보내고, 이미 저장된 같은 묶음의 이웃으로 자리를 정한다.
 export function albumSaveChange(photos: readonly { id: string }[], saved: ReadonlyMap<string, { id: string }>, photoId: string, id: string, kind: 'insert' | 'update', sequence: number): AlbumGridChange {
@@ -49,15 +49,16 @@ const THUMBNAIL_RENEW_MS = 55 * 60 * 1000;
 function Tile({ item, url, disabled, onView, onOpen, onExport, onDelete, onImageError, onImageLoad }: {
   item: AlbumItem; url?: string; disabled: boolean; onView: () => void; onOpen: () => void; onExport: () => void; onDelete: () => void; onImageError: () => void; onImageLoad: () => void;
 }) {
-  const [visibleUrl, setVisibleUrl] = useState('');
+  const [visibleImage, setVisibleImage] = useState<{ url: string; renewed: boolean } | null>(null);
+  const visibleUrl = visibleImage?.url ?? '';
   const label = albumPhotoLabel(item);
   const sources = [visibleUrl, url && url !== visibleUrl ? url : ''].filter(Boolean) as string[];
   return <>
-    {!visibleUrl && <div className="album-skeleton"><Skeleton width="100%" height="100%" /></div>}
     {/* 서명된 비공개 R2 주소는 이미지 최적화 서버를 통과하지 않는다. */}
     {sources.map((source) => {
       const visible = source === visibleUrl;
-      return <img key={source} className={`album-image${visible ? '' : ' album-image-pending'}`} src={source} alt="" width={item.thumbnail_width} height={item.thumbnail_height} onLoad={visible ? undefined : () => { setVisibleUrl(source); onImageLoad(); }} onError={onImageError} />;
+      const noTransition = visible ? visibleImage?.renewed : Boolean(visibleImage);
+      return <img key={source} className={`album-image${visible ? '' : ' album-image-pending'}${noTransition ? ' album-image-no-transition' : ''}`} src={source} alt="" width={item.thumbnail_width} height={item.thumbnail_height} onLoad={visible ? undefined : () => { setVisibleImage({ url: source, renewed: Boolean(visibleImage) }); onImageLoad(); }} onError={onImageError} />;
     })}
     <button type="button" className="album-view" data-album-photo-id={item.id} aria-label={`앨범 사진 보기: ${label}`} disabled={disabled} onClick={onView} />
     <div className="album-actions">
@@ -246,7 +247,7 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
   const actionsDisabled = disabled || moreLoading || actionBusy || sharing;
   function editItem(item: AlbumItem) {
     setDetailId(null);
-    void runAction('앨범 사진 불러오는 중...', () => onOpen(item.id));
+    void runAction('앨범 사진 불러오는 중...', () => onOpen(item, urls[item.thumbnail_key]));
   }
   function renderPhoto(id: string) {
     if (id === CREATE_TILE_ID) return <button type="button" className="album-create" aria-label="새로 만들기" disabled={createDisabled || moreLoading || actionBusy || sharing} onClick={onCreate}><Icon icon={PlusIcon} /><span>새로 만들기</span></button>;

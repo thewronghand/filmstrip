@@ -1,8 +1,9 @@
+import { unzipSync } from 'fflate';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BatchStatusList, firstSaveError, hasPrepared, initialSaveRows, readyToSave, restoreCancelledExports, rowsToPreRender, runAlbumOnlyQueue, shouldCloseEditorAfterSave, shouldCloseFilePopover, updateSaveRow, type PreparedSave, type SavePhoto, type SaveRow } from '@/components/SavePopover';
+import { BatchStatusList, firstSaveError, hasPrepared, initialSaveRows, readyToSave, restoreCancelledExports, rowsToPreRender, runAlbumOnlyQueue, runFileQueue, shouldCloseEditorAfterSave, shouldCloseFilePopover, updateSaveRow, type PreparedSave, type SavePhoto, type SaveRow } from '@/components/SavePopover';
 import { editorSnapshot } from '@/lib/album-gallery';
-import { createExportBundle, startBatchSave } from '@/lib/batch-export';
+import { createExportBundle, startBatchSave, StreamingZip } from '@/lib/batch-export';
 import type { BatchStatus } from '@/lib/batch';
 import { canCompleteSave } from '@/lib/save-targets';
 import { deriveSlots } from '@/lib/slots';
@@ -35,8 +36,18 @@ describe('batch save status', () => {
     expect(html.match(/aria-live=/g)).toHaveLength(1);
     expect(html.indexOf('</p>')).toBeLessThan(html.indexOf('<ol>'));
   });
+  it('counts a streaming album photo only after both rendering and upload finish', () => {
+    const pendingUpload = { ...row('a'), render: 'done', upload: 'waiting' } as SaveRow;
+    const uploading = { ...pendingUpload, upload: 'working' } as SaveRow;
+    const saved = { ...pendingUpload, upload: 'done' } as SaveRow;
+    const renderCount = (value: SaveRow) => renderToStaticMarkup(<BatchStatusList rows={[value]} streaming album />);
+    expect(renderCount(pendingUpload)).toContain('0/1');
+    expect(renderCount(uploading)).toContain('0/1');
+    expect(renderCount(saved)).toContain('1/1');
+    expect(renderToStaticMarkup(<BatchStatusList rows={[pendingUpload]} streaming />)).toContain('1/1');
+  });
   it('keeps the editor open when sharing is cancelled after the album upload', () => {
-    const complete = { ...row('first'), render: 'done', upload: 'done' } as SaveRow;
+    const complete = { ...row('first'), render: 'done', upload: 'done', exported: true } as SaveRow;
     expect(shouldCloseEditorAfterSave({ album: true, file: true }, 'cancelled', [complete])).toBe(false);
     expect(shouldCloseEditorAfterSave({ album: true, file: true }, 'shared', [complete])).toBe(true);
     expect(shouldCloseEditorAfterSave({ album: true, file: false }, 'skipped', [complete])).toBe(true);
@@ -79,7 +90,7 @@ describe('batch save status', () => {
     const retried = startBatchSave(targets, retry, async () => {});
     expect(share).toHaveBeenCalledTimes(2);
     expect(await retry.files[0].text()).toBe(await bundle.files[0].text());
-    expect(shouldCloseFilePopover(targets, await retried.exportResult, rows)).toBe(true);
+    expect(shouldCloseFilePopover(targets, await retried.exportResult, rows.map((item) => ({ ...item, exported: true })))).toBe(true);
   });
 });
 
@@ -98,13 +109,13 @@ describe('album-only queue', () => {
     const photos = [row('a').photo, row('b').photo];
     const rows = initialSaveRows(photos, targets);
     const prepare = vi.fn();
-    rowsToPreRender(rows, targets).forEach((item) => prepare(item.photo));
+    rowsToPreRender(rows, targets, false).forEach((item) => prepare(item.photo));
     expect(prepare).not.toHaveBeenCalled();
     expect(rows.map((item) => item.render)).toEqual(['waiting', 'waiting']);
-    expect(canCompleteSave(targets, false, readyToSave(rows, targets))).toBe(true);
-    expect(rowsToPreRender(rows, { ...targets, file: true }).map((item) => item.photo.id)).toEqual(['a', 'b']);
+    expect(canCompleteSave(targets, false, readyToSave(rows, targets, false))).toBe(true);
+    expect(rowsToPreRender(rows, { ...targets, file: true }, true).map((item) => item.photo.id)).toEqual(['a', 'b']);
     const completed = { ...rows[0], render: 'done', upload: 'done', exported: true } as SaveRow;
-    expect(rowsToPreRender([completed, rows[1]], { ...targets, file: true }).map((item) => item.photo.id)).toEqual(['b']);
+    expect(rowsToPreRender([completed, rows[1]], { ...targets, file: true }, true).map((item) => item.photo.id)).toEqual(['b']);
   });
 
   it('prepares, uploads and releases one photo before preparing the next', async () => {
@@ -167,5 +178,87 @@ describe('album-only queue', () => {
     expect(calls).toEqual(['pa', 'ua', 'pb', 'ub', 'pc', 'uc', 'pb', 'ub']);
     expect(firstSaveError(state.getRows())).toBeNull();
     expect(state.getRows().every((item) => item.upload === 'done' && !item.prepared)).toBe(true);
+  });
+});
+
+describe('file download queue', () => {
+  const targets = { album: true, file: true };
+  function stateFor(ids: string[]) {
+    let rows = initialSaveRows(ids.map((id) => row(id).photo), targets);
+    const getRow = (id: string) => rows.find((item) => item.photo.id === id);
+    const status = (id: string, operation: 'render' | 'upload', next: BatchStatus, result?: PreparedSave, error?: unknown, release?: boolean) => {
+      rows = rows.map((item) => item.photo.id === id ? { ...updateSaveRow(item, operation, next, error, release), ...(result ? { prepared: result } : {}) } : item);
+    };
+    const markExported = (ids: string[]) => { rows = rows.map((item) => ids.includes(item.photo.id) ? { ...item, exported: true } : item); };
+    return { getRows: () => rows, getRow, status, markExported };
+  }
+  it('opens without preparing and is immediately ready when share mode is off', () => {
+    const rows = initialSaveRows([row('a').photo, row('b').photo], targets);
+    const prepare = vi.fn();
+    rowsToPreRender(rows, targets, false).forEach((item) => prepare(item.photo));
+    expect(prepare).not.toHaveBeenCalled();
+    expect(canCompleteSave(targets, false, readyToSave(rows, targets, false))).toBe(true);
+    expect(rowsToPreRender(rows, targets, true)).toHaveLength(2);
+    expect(readyToSave(rows, targets, true)).toBe(false);
+  });
+  it('adds and uploads each photo before preparing the next, without retaining row results', async () => {
+    const state = stateFor(['a', 'b', 'c']);
+    const calls: string[] = []; let held = 0; let maxHeld = 0;
+    const prepare = vi.fn(async (photo: SavePhoto) => {
+      calls.push(`p${photo.id}`); held++; maxHeld = Math.max(maxHeld, held);
+      expect(state.getRows().filter(hasPrepared)).toHaveLength(0);
+      return preparePhoto(photo);
+    });
+    const add = vi.fn(async (id: string) => { calls.push(`zip${id}`); expect(held).toBe(1); });
+    const upload = vi.fn(async (prepared: PreparedSave) => { calls.push(`u${prepared.photo.id}`); expect(held).toBe(1); held--; });
+    const added = await runFileQueue(['a', 'b', 'c'], state.getRow, prepare, upload, add, targets, state.status);
+    expect(calls).toEqual(['pa', 'zipa', 'ua', 'pb', 'zipb', 'ub', 'pc', 'zipc', 'uc']);
+    expect(added).toEqual(['a', 'b', 'c']); expect(maxHeld).toBe(1); expect(held).toBe(0);
+    expect(state.getRows().every((item) => item.upload === 'done' && !item.prepared)).toBe(true);
+  });
+  it.each(['render', 'zip', 'upload'])('stops remaining work after becoming inactive during %s', async (stage) => {
+    const state = stateFor(['a', 'b']);
+    const calls: string[] = []; let active = true;
+    const prepare = vi.fn(async (photo: SavePhoto) => { calls.push(`p${photo.id}`); if (stage === 'render') active = false; return preparePhoto(photo); });
+    const add = vi.fn(async (id: string) => { calls.push(`zip${id}`); if (stage === 'zip') active = false; });
+    const upload = vi.fn(async (prepared: PreparedSave) => { calls.push(`u${prepared.photo.id}`); if (stage === 'upload') active = false; });
+    await runFileQueue(['a', 'b'], state.getRow, prepare, upload, add, targets, state.status, () => active);
+    expect(calls).toEqual(stage === 'render' ? ['pa'] : stage === 'zip' ? ['pa', 'zipa'] : ['pa', 'zipa', 'ua']);
+    expect(state.getRow('b')?.render).toBe('waiting');
+  });
+  it('continues after failure and retries only failed photos, leaving previously downloaded photos out', async () => {
+    const state = stateFor(['a', 'b', 'c']); const calls: string[] = [];
+    let fail = true;
+    const prepare = vi.fn(async (photo: SavePhoto) => {
+      calls.push(`p${photo.id}`);
+      if (photo.id === 'b' && fail) { fail = false; throw new Error('렌더 오류'); }
+      return preparePhoto(photo);
+    });
+    let zip = await StreamingZip.create();
+    const add = vi.fn(async (id: string, prepared: PreparedSave) => { calls.push(`zip${id}`); await zip.add(`${id}.jpg`, prepared.images.rendered); });
+    const upload = vi.fn(async (prepared: PreparedSave) => { calls.push(`u${prepared.photo.id}`); });
+    const added = await runFileQueue(['a', 'b', 'c'], state.getRow, prepare, upload, add, targets, state.status);
+    const firstArchive = unzipSync(new Uint8Array(await (await zip.finish()).arrayBuffer()));
+    state.markExported(added);
+    expect(added).toEqual(['a', 'c']); expect(Object.keys(firstArchive)).toEqual(['a.jpg', 'c.jpg']);
+    expect(state.getRow('b')?.render).toBe('failed');
+    const retry = state.getRows().filter((item) => item.render === 'failed').map((item) => item.photo.id);
+    zip = await StreamingZip.create();
+    expect(await runFileQueue(retry, state.getRow, prepare, upload, add, targets, state.status)).toEqual(['b']);
+    const retryArchive = unzipSync(new Uint8Array(await (await zip.finish()).arrayBuffer()));
+    expect(Object.keys(retryArchive)).toEqual(['b.jpg']);
+    expect(calls).toEqual(['pa', 'zipa', 'ua', 'pb', 'pc', 'zipc', 'uc', 'pb', 'zipb', 'ub']);
+  });
+  it('retries a failed upload without adding the downloaded photo to another ZIP', async () => {
+    const state = stateFor(['a', 'b']); let fail = true;
+    const add = vi.fn(async () => {});
+    const prepare = vi.fn(async (photo: SavePhoto) => preparePhoto(photo));
+    const upload = vi.fn(async (prepared: PreparedSave) => { if (prepared.photo.id === 'b' && fail) { fail = false; throw new Error('업로드 오류'); } });
+    const added = await runFileQueue(['a', 'b'], state.getRow, prepare, upload, add, targets, state.status);
+    state.markExported(added);
+    expect(state.getRow('b')?.upload).toBe('failed');
+    expect(await runFileQueue(['b'], state.getRow, prepare, upload, add, targets, state.status)).toEqual([]);
+    expect(add).toHaveBeenCalledTimes(2); expect(state.getRow('b')?.upload).toBe('done');
+    expect(state.getRows().filter(hasPrepared)).toHaveLength(0);
   });
 });

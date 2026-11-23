@@ -24,6 +24,7 @@ export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, onC
   const [renderedUrl, setRenderedUrl] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [loadedThumbnail, setLoadedThumbnail] = useState('');
+  const [showThumbnail, setShowThumbnail] = useState(true);
   const [imageError, setImageError] = useState('');
   const label = albumPhotoLabel(item);
 
@@ -37,13 +38,19 @@ export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, onC
     return () => { cancelled = true; };
   }, [item.rendered_key]);
 
+  useEffect(() => {
+    if (!loaded) return;
+    const timer = window.setTimeout(() => setShowThumbnail(false), 1000);
+    return () => window.clearTimeout(timer);
+  }, [loaded]);
+
   return <Dialog className="album-detail" isOpen onOpenChange={(open) => { if (!open) onClose(); }} width="min(1200px, 100dvw)" maxHeight="96dvh" style={{ width: 'min(1200px, var(--album-detail-width))', maxWidth: '100dvw', height: '92dvh' }} purpose="info">
     <DialogHeader title={label} onOpenChange={(open) => { if (!open) onClose(); }} />
     {(error || imageError) && <div role="status" aria-live="polite"><Banner status="error" title={error || imageError} container="section" /></div>}
     <div className="album-detail-image">
       {!loaded && (!thumbnailUrl || loadedThumbnail !== thumbnailUrl) && <div className="album-detail-skeleton"><Skeleton width="100%" height="100%" /></div>}
-      {thumbnailUrl && !loaded && <img src={thumbnailUrl} className={loadedThumbnail === thumbnailUrl ? '' : 'album-detail-pending'} alt={loadedThumbnail === thumbnailUrl ? `앨범 사진: ${label}` : ''} onLoad={() => setLoadedThumbnail(thumbnailUrl)} />}
-      {renderedUrl && <img src={renderedUrl} className={loaded ? '' : 'album-detail-pending'} alt={loaded ? `앨범 사진: ${label}` : ''} aria-hidden={loaded ? undefined : true} onLoad={() => setLoaded(true)} onError={() => setImageError('완성본을 불러오지 못했습니다.')} />}
+      {thumbnailUrl && showThumbnail && <img src={thumbnailUrl} className={`album-detail-thumbnail${loadedThumbnail === thumbnailUrl ? '' : ' album-detail-pending'}`} alt="" aria-hidden="true" onLoad={() => setLoadedThumbnail(thumbnailUrl)} />}
+      {renderedUrl && <img src={renderedUrl} className={`album-detail-rendered${loaded ? '' : ' album-detail-pending'}`} alt={loaded ? `앨범 사진: ${label}` : ''} aria-hidden={loaded ? undefined : true} onLoad={() => { setLoaded(true); if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) setShowThumbnail(false); }} onTransitionEnd={(event) => { if (loaded && event.target === event.currentTarget && event.propertyName === 'opacity') setShowThumbnail(false); }} onError={() => setImageError('완성본을 불러오지 못했습니다.')} />}
     </div>
     {transfer}
     <div className="album-detail-actions">
