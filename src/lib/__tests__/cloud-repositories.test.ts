@@ -1,18 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { unzipSync } from 'fflate';
 import { CloudTestDb } from '@/lib/__tests__/cloud-test-db';
 import type { PresetData, StoredLogo } from '@/lib/models';
 
 const mocks = vi.hoisted(() => ({
   db: null as unknown as import('@/lib/__tests__/cloud-test-db').CloudTestDb,
-  upload: vi.fn(), put: vi.fn(), urls: vi.fn(), remove: vi.fn(), loadImage: vi.fn(), download: vi.fn(),
+  upload: vi.fn(), put: vi.fn(), urls: vi.fn(), remove: vi.fn(), loadImage: vi.fn(), download: vi.fn(), drawFrame: vi.fn(), loadFrameFonts: vi.fn(),
 }));
 vi.mock('@/lib/supabase/browser', () => ({ createClient: () => mocks.db }));
 vi.mock('@/lib/download', () => ({ loadImage: mocks.loadImage, downloadBlob: mocks.download }));
 vi.mock('@/lib/storage', () => ({ requestUpload: mocks.upload, putToR2: mocks.put, requestDownloadUrls: mocks.urls, deleteObjects: mocks.remove }));
+vi.mock('@/lib/frame', () => ({ drawFrame: mocks.drawFrame }));
+vi.mock('@/lib/font', () => ({ loadFrameFonts: mocks.loadFrameFonts }));
 
-import { loadAlbumPhoto, saveAlbumPhoto, type AlbumInputs, type RenderedAlbumImages } from '@/lib/album';
+import { loadAlbumPhoto, prepareAlbumPhoto, saveAlbumPhoto, type AlbumInputs, type RenderedAlbumImages } from '@/lib/album';
 import { albumPhotoLabel, deleteAlbumPhoto, editorSnapshot, hasUnsavedEdits, initialAlbumPages, isMobileShareDevice, markAlbumPhotoSaved, prepareAlbumExport, readAlbumPage, reduceAlbumPages, renderedFilename, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumItem, type AlbumTrackedPhoto } from '@/lib/album-gallery';
-import { deriveSlots } from '@/lib/slots';
+import { createExportBundle, createZip } from '@/lib/batch-export';
+import { deriveSlots, type FrameSlots } from '@/lib/slots';
 import { cameraFromRow, cameraToRow, filmFromRow, filmToRow, logoFromRow, logoToRow } from '@/lib/preset-mapping';
 import { clearLogoCache, deletePreset, readPresets, replacePresets, savePreset, selectedLogoOrThrow } from '@/lib/presets-repo';
 
@@ -27,7 +31,7 @@ beforeEach(() => {
   mocks.db = new CloudTestDb();
   clearLogoCache();
   files = new Map();
-  for (const mock of [mocks.upload, mocks.put, mocks.urls, mocks.remove, mocks.loadImage, mocks.download]) mock.mockReset();
+  for (const mock of [mocks.upload, mocks.put, mocks.urls, mocks.remove, mocks.loadImage, mocks.download, mocks.drawFrame, mocks.loadFrameFonts]) mock.mockReset();
   mocks.upload.mockImplementation(async (kind: string) => {
     const key = `user/${kind}/test-${++counter}`;
     return { key, url: `https://storage.test/upload/${encodeURIComponent(key)}`, expiresIn: 300 };
@@ -286,15 +290,70 @@ describe('album persistence', () => {
     mocks.db.rows.films.push({ id: 'film' });
     const saved = await saveAlbumPhoto({ id: null, original, originalFilename: 'my-photo.png', originalWidth: 6000, originalHeight: 4000, images, inputs });
     expect(mocks.upload.mock.calls.map((call) => call[0])).toEqual(['original', 'rendered', 'thumbnail']);
-    expect(mocks.db.rows.photos[0]).toMatchObject({ id: saved.id, original_mime: 'image/png', original_bytes: original.size, rendered_format: 'jpeg', rendered_width: 6000, thumbnail_width: 1200, slot_overrides: inputs.overrides });
+    expect(mocks.db.rows.photos[0]).toMatchObject({ id: saved.id, original_mime: 'image/png', original_bytes: original.size, rendered_format: 'jpeg', rendered_width: 6000, thumbnail_width: 1200, slot_overrides: { ...inputs.overrides, layout: 'classic' } });
     const loaded = await loadAlbumPhoto(saved.id);
     expect(loaded.name).toBe('my-photo.png');
     expect(await loaded.original.text()).toBe('original bytes');
-    expect(loaded.inputs).toEqual({ ...inputs, cameraId: 'none' });
+    expect(loaded.inputs).toEqual({ ...inputs, cameraId: 'none', overrides: { ...inputs.overrides, layout: 'classic' } });
     expect(mocks.loadImage).toHaveBeenCalledWith(loaded.original);
     mocks.db.rows.cameras.push({ id: 'cam' });
     mocks.db.rows.films = [];
-    expect((await loadAlbumPhoto(saved.id)).inputs).toEqual({ ...inputs, filmId: 'none' });
+    expect((await loadAlbumPhoto(saved.id)).inputs).toEqual({ ...inputs, filmId: 'none', overrides: { ...inputs.overrides, layout: 'classic' } });
+  });
+
+  it.each(['classic', 'film', 'camera', 'photographer'] as const)('persists and restores the %s caption layout', async (layout) => {
+    const configured = { ...inputs, overrides: { ...inputs.overrides, layout } };
+    const saved = await saveAlbumPhoto({ id: null, original, originalWidth: 6000, originalHeight: 4000, images, inputs: configured });
+    expect(mocks.db.rows.photos[0].slot_overrides).toEqual(configured.overrides);
+    const loaded = await loadAlbumPhoto(saved.id);
+    expect(loaded.inputs.overrides).toEqual(configured.overrides);
+  });
+
+  it('normalizes legacy and unknown saved layouts when opening an album photo', async () => {
+    const saved = await saveAlbumPhoto({ id: null, original, originalWidth: 6000, originalHeight: 4000, images, inputs });
+    for (const overrides of [{ topLeft: 'legacy' }, { topLeft: 'legacy', layout: 'unknown' }, { topLeft: 'legacy', layout: null }]) {
+      mocks.db.rows.photos[0].slot_overrides = overrides;
+      expect((await loadAlbumPhoto(saved.id)).inputs.overrides).toEqual({ topLeft: 'legacy', layout: 'classic' });
+    }
+  });
+
+  it.each(['classic', 'film', 'camera', 'photographer'] as const)('uses the shared %s layout for every batch album image and exported file', async (layout) => {
+    const batchInputs: AlbumInputs = { ...inputs, overrides: { layout } };
+    const slots = deriveSlots({
+      ...batchInputs,
+      camera: { id: 'cam', brand: 'Kyocera', model: 'Samurai', lens: '35mm' },
+      film: { id: 'film', brand: 'Fuji', name: 'C200', iso: 200 },
+    }, batchInputs.overrides);
+    const photos = [
+      { name: 'first.jpg', original: new Blob(['first'], { type: 'image/jpeg' }) },
+      { name: 'second.jpg', original: new Blob(['second'], { type: 'image/jpeg' }) },
+    ];
+    const removeAttribute = vi.fn();
+    mocks.loadImage.mockResolvedValue({ naturalWidth: 6000, naturalHeight: 4000, removeAttribute });
+    mocks.drawFrame.mockImplementation((context: { frame: string }, _image: HTMLImageElement, drawnSlots: FrameSlots) => { context.frame = JSON.stringify(drawnSlots); });
+    vi.stubGlobal('document', { createElement: () => {
+      const context = { frame: '', drawImage: vi.fn() };
+      return {
+        width: 0, height: 0, getContext: () => context,
+        toBlob: (callback: (blob: Blob) => void, type: string) => callback(new Blob([context.frame], { type })),
+      };
+    } });
+    const prepared = [];
+    for (const photo of photos) prepared.push(await prepareAlbumPhoto(photo, batchInputs, slots, null));
+    expect(mocks.drawFrame.mock.calls.map((call) => call[2])).toEqual([slots, slots]);
+    expect(removeAttribute).toHaveBeenCalledTimes(2);
+    for (const item of prepared) {
+      expect(item.inputs).toBe(batchInputs);
+      await saveAlbumPhoto({ id: null, original: item.photo.original, originalFilename: item.photo.name, originalWidth: item.width, originalHeight: item.height, images: item.images, inputs: item.inputs });
+    }
+    expect(mocks.db.rows.photos.map((row) => row.slot_overrides)).toEqual([{ layout }, { layout }]);
+    for (const row of mocks.db.rows.photos) expect(await files.get(row.rendered_key as string)?.text()).toBe(JSON.stringify(slots));
+    const bundle = createExportBundle(prepared.map((item) => ({ name: item.photo.name, blob: item.images.rendered })));
+    expect(bundle.files).toHaveLength(2);
+    for (const file of bundle.files) expect(await file.text()).toBe(JSON.stringify(slots));
+    const archive = unzipSync(new Uint8Array(await (await createZip(bundle.files)).arrayBuffer()));
+    expect(Object.keys(archive)).toHaveLength(2);
+    for (const bytes of Object.values(archive)) expect(new TextDecoder().decode(bytes)).toBe(JSON.stringify(slots));
   });
 
   it('overwrites derivatives after the row update while preserving the original', async () => {

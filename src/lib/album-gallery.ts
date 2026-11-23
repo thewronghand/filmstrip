@@ -1,5 +1,6 @@
 import { downloadBlob } from '@/lib/download';
 import type { AlbumInputs } from '@/lib/album';
+import { parseCaptionLayout } from '@/lib/caption-presets';
 import { deleteObjectBatches } from '@/lib/storage-objects';
 import { requestDownloadUrls } from '@/lib/storage';
 import type { FrameSlots } from '@/lib/slots';
@@ -81,7 +82,7 @@ export function editorSnapshot(original: Blob | null, inputs: AlbumInputs, slots
   const { date, cameraId, filmId, iso, aperture, shutter, photographer, overrides } = inputs;
   const logo = overrides.logo;
   const renderedLogo = slots.logo;
-  return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, logo?.kind, logo?.kind === 'source' ? logo.source : logo?.kind === 'text' ? logo.text : null, slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, renderedLogo]) };
+  return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, parseCaptionLayout(overrides.layout), overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, logo?.kind, logo?.kind === 'source' ? logo.source : logo?.kind === 'text' ? logo.text : null, slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, renderedLogo]) };
 }
 export function editorBatchSnapshot(originals: readonly Blob[], inputs: AlbumInputs, slots: FrameSlots): EditorSnapshot {
   return { ...editorSnapshot(originals[0] ?? null, inputs, slots), originals: [...originals] };

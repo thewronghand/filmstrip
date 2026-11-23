@@ -1,4 +1,6 @@
 import { loadImage } from '@/lib/download';
+import { editorSnapshot } from '@/lib/album-gallery';
+import { parseCaptionLayout } from '@/lib/caption-presets';
 import { loadFrameFonts } from '@/lib/font';
 import { drawFrame } from '@/lib/frame';
 import { calculateLayout } from '@/lib/layout';
@@ -87,6 +89,16 @@ export async function renderAlbumImages(image: HTMLImageElement, slots: FrameSlo
   }
 }
 
+export async function prepareAlbumPhoto<T extends { original: Blob }>(photo: T, inputs: AlbumInputs, slots: FrameSlots, logo: HTMLImageElement | null) {
+  const image = await loadImage(photo.original);
+  try {
+    if (!image.naturalWidth || !image.naturalHeight) throw new Error('사진을 읽을 수 없습니다.');
+    const width = image.naturalWidth; const height = image.naturalHeight;
+    const images = await renderAlbumImages(image, slots, logo);
+    return { photo, width, height, images, inputs, snapshot: editorSnapshot(photo.original, inputs, slots) };
+  } finally { image.removeAttribute('src'); }
+}
+
 type Client = ReturnType<typeof createClient>;
 async function readPhoto(client: Client, id: string): Promise<PhotoRow | null> {
   const { data, error } = await client.from('photos').select('*').eq('id', id).maybeSingle();
@@ -116,7 +128,8 @@ export async function loadAlbumPhoto(id: string): Promise<{ id: string; image: H
       date: photo.taken_on ?? '',
       cameraId: photo.camera_id && cameras.data.some((camera: { id: string }) => camera.id === photo.camera_id) ? photo.camera_id : 'none',
       filmId: photo.film_id && films.data.some((film: { id: string }) => film.id === photo.film_id) ? photo.film_id : 'none',
-      iso: photo.iso, aperture: photo.aperture, shutter: photo.shutter, photographer: photo.photographer, overrides: photo.slot_overrides,
+      iso: photo.iso, aperture: photo.aperture, shutter: photo.shutter, photographer: photo.photographer,
+      overrides: { ...photo.slot_overrides, layout: parseCaptionLayout(photo.slot_overrides?.layout) },
     },
   };
 }
@@ -171,7 +184,7 @@ export async function saveAlbumPhoto(input: SaveAlbumPhoto, onProgress?: (progre
       camera_id: input.inputs.cameraId === 'none' ? null : input.inputs.cameraId,
       film_id: input.inputs.filmId === 'none' ? null : input.inputs.filmId,
       iso: input.inputs.iso, aperture: input.inputs.aperture, shutter: input.inputs.shutter,
-      photographer: input.inputs.photographer, slot_overrides: input.inputs.overrides,
+      photographer: input.inputs.photographer, slot_overrides: { ...input.inputs.overrides, layout: parseCaptionLayout(input.inputs.overrides.layout) },
       rendered_key: renderedKey, rendered_width: input.images.renderedWidth, rendered_height: input.images.renderedHeight, rendered_format: 'jpeg',
       thumbnail_key: thumbnailKey, thumbnail_width: input.images.thumbnailWidth, thumbnail_height: input.images.thumbnailHeight,
     };

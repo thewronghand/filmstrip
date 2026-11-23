@@ -12,12 +12,10 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import { useState, type KeyboardEvent } from 'react';
+import { CAPTION_LAYOUT_PRESETS, parseCaptionLayout } from '@/lib/caption-presets';
 import type { FrameLayout, Rect } from '@/lib/layout';
 import type { FrameSlots, LogoOverride, SlotOverrides, TextSlot } from '@/lib/slots';
 
-const labels: Record<TextSlot | 'logo', string> = {
-  topLeft: '촬영 설정', bottomLeft: '촬영자와 날짜', topRight: '카메라 기종', bottomRight: '렌즈와 필름', logo: '로고',
-};
 const textSlots: TextSlot[] = ['topLeft', 'bottomLeft', 'topRight', 'bottomRight'];
 
 interface Props {
@@ -33,6 +31,11 @@ interface Props {
 
 export function StripEditor({ layout, slots, overrides, hasCameraLogo, hasFilmLogo, onText, onLogo, onReset }: Props) {
   const [active, setActive] = useState<TextSlot | 'logo' | null>(null);
+  const definition = CAPTION_LAYOUT_PRESETS[parseCaptionLayout(overrides.layout)];
+  const labels: Record<TextSlot | 'logo', string> = {
+    topLeft: definition.slots.topLeft.label, bottomLeft: definition.slots.bottomLeft.label,
+    topRight: definition.slots.topRight.label, bottomRight: definition.slots.bottomRight.label, logo: '로고',
+  };
   const choice = !overrides.logo ? 'auto' : overrides.logo.kind === 'source' ? overrides.logo.source : overrides.logo.kind;
   const logoOptions = [
     { value: 'auto', label: '자동' }, { value: 'camera', label: '카메라 로고', disabled: !hasCameraLogo },
