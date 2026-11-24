@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { editorBatchSnapshot, editorSnapshot, hasUnsavedEdits, isAlbumPhotoCurrent, markAlbumPhotoSaved, savedBatchSnapshot, type AlbumTrackedPhoto } from '@/lib/album-gallery';
+import { editorBatchSnapshot, editorSnapshot, hasUnsavedEdits, isAlbumPhotoCurrent, markAlbumPhotoSaved, openedAlbumState, savedBatchSnapshot, withPhotoTransform, type AlbumTrackedPhoto } from '@/lib/album-gallery';
+import { changePhotoTransform, rotateRight } from '@/lib/transform';
 import { deriveSlots } from '@/lib/slots';
 
 const inputs = { date: '2026-11-23', cameraId: 'none', filmId: 'none', iso: '', aperture: '', shutter: '', photographer: '', overrides: {} };
@@ -41,5 +42,62 @@ describe('batch unsaved changes', () => {
     expect(hasUnsavedEdits(editorSnapshot(original, classic, slots), saved)).toBe(false);
     expect(hasUnsavedEdits(editorSnapshot(original, inputs, slots), editorSnapshot(original, classic, slots))).toBe(false);
     expect(hasUnsavedEdits(editorSnapshot(original, film, slots), saved)).toBe(true);
+  });
+});
+
+describe('per-photo transform as an unsaved edit', () => {
+  const turned = { rotate: 90, flipX: false } as const;
+  it('marks a batch dirty when one photo turns, and clean when it turns back', () => {
+    const a = new Blob(['a']); const b = new Blob(['b']);
+    const saved = editorBatchSnapshot([a, b], inputs, slots);
+    expect(hasUnsavedEdits(editorBatchSnapshot([a, b], inputs, slots, [undefined, { rotate: 0, flipX: false }]), saved)).toBe(false);
+    expect(hasUnsavedEdits(editorBatchSnapshot([a, b], inputs, slots, [undefined, turned]), saved)).toBe(true);
+    expect(hasUnsavedEdits(editorBatchSnapshot([a, b], inputs, slots, [undefined, turned]), editorBatchSnapshot([a, b], inputs, slots, [undefined, turned]))).toBe(false);
+    expect(hasUnsavedEdits(editorBatchSnapshot([a], inputs, slots, [{ rotate: 0, flipX: true }]), editorSnapshot(a, inputs, slots))).toBe(true);
+  });
+
+  it('compares an album photo with the transform it was saved with', () => {
+    const a = new Blob(['a']);
+    let photos: AlbumTrackedPhoto[] = [{ id: 'a', original: a, albumId: null, transform: turned }];
+    photos = markAlbumPhotoSaved(photos, 'a', 'album-a', editorSnapshot(a, withPhotoTransform(inputs, turned), slots));
+    expect(isAlbumPhotoCurrent(photos[0], inputs, slots)).toBe(true);
+    expect(savedBatchSnapshot(photos, inputs, slots)).not.toBeNull();
+    expect(isAlbumPhotoCurrent({ ...photos[0], transform: { rotate: 180, flipX: false } }, inputs, slots)).toBe(false);
+    expect(isAlbumPhotoCurrent({ ...photos[0], transform: undefined }, inputs, slots)).toBe(false);
+  });
+
+  it('keeps the transform key out of shared inputs for the default', () => {
+    expect(withPhotoTransform(inputs, { rotate: 0, flipX: false }).overrides).toEqual({});
+    expect(withPhotoTransform({ ...inputs, overrides: { transform: turned } }, undefined).overrides).toEqual({});
+    expect(withPhotoTransform(inputs, turned).overrides).toEqual({ transform: turned });
+  });
+});
+
+describe('editor transform state', () => {
+  it('turns only the selected photo of a batch', () => {
+    const a = new Blob(['a']); const b = new Blob(['b']); const c = new Blob(['c']);
+    const photos: AlbumTrackedPhoto[] = [{ id: '1', original: a, albumId: null }, { id: '2', original: b, albumId: null }, { id: '3', original: c, albumId: null }];
+    const saved = editorBatchSnapshot([a, b, c], inputs, slots, photos.map((photo) => photo.transform));
+    const turned = changePhotoTransform(photos, '2', rotateRight);
+    expect(turned.map((photo) => photo.transform)).toEqual([undefined, { rotate: 90, flipX: false }, undefined]);
+    expect(photos[1].transform).toBeUndefined();
+    expect(hasUnsavedEdits(editorBatchSnapshot([a, b, c], inputs, slots, turned.map((photo) => photo.transform)), saved)).toBe(true);
+    const back = changePhotoTransform(changePhotoTransform(changePhotoTransform(turned, '2', rotateRight), '2', rotateRight), '2', rotateRight);
+    expect(hasUnsavedEdits(editorBatchSnapshot([a, b, c], inputs, slots, back.map((photo) => photo.transform)), saved)).toBe(false);
+  });
+
+  it.each([undefined, { rotate: 270 as const, flipX: true }])('reopens an album photo (%o) without unsaved edits', (transform) => {
+    const original = new Blob(['a']);
+    const loaded = { ...inputs, overrides: transform ? { layout: 'film' as const, transform } : { layout: 'film' as const } };
+    const opened = openedAlbumState(original, loaded, slots);
+    expect(opened.transform).toEqual(transform ?? { rotate: 0, flipX: false });
+    expect(opened.commonInputs.overrides).toEqual({ layout: 'film' });
+    const photos: AlbumTrackedPhoto[] = [{ id: 'p', original, albumId: 'album', transform: opened.transform, albumSavedSnapshot: opened.albumSavedSnapshot }];
+    // 편집기는 공통 입력(변환 없음) + 장별 변환으로 현재 스냅숏을 만든다
+    expect(hasUnsavedEdits(editorBatchSnapshot([original], opened.commonInputs, slots, photos.map((photo) => photo.transform)), opened.savedSnapshot)).toBe(false);
+    expect(isAlbumPhotoCurrent(photos[0], opened.commonInputs, slots)).toBe(true);
+    const turned = changePhotoTransform(photos, 'p', rotateRight);
+    expect(hasUnsavedEdits(editorBatchSnapshot([original], opened.commonInputs, slots, turned.map((photo) => photo.transform)), opened.savedSnapshot)).toBe(true);
+    expect(isAlbumPhotoCurrent(turned[0], opened.commonInputs, slots)).toBe(false);
   });
 });

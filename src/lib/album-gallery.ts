@@ -6,6 +6,7 @@ import { parseCaptionLayout } from '@/lib/caption-presets';
 import { deleteObjectBatches } from '@/lib/storage-objects';
 import { requestDownloadUrls } from '@/lib/storage';
 import type { FrameSlots } from '@/lib/slots';
+import { isDefaultTransform, parsePhotoTransform, transformKey, type PhotoTransform } from '@/lib/transform';
 import { createClient } from '@/lib/supabase/browser';
 
 export const ALBUM_PAGE_SIZE = 30;
@@ -99,22 +100,48 @@ export function thumbnailKeysToRequest(keys: string[], cached: Record<string, st
   return [...new Set(keys)].filter((key) => !pending.has(key) && (renew || !cached[key]));
 }
 
-export interface EditorSnapshot { original: Blob | null; inputs: string; originals?: readonly Blob[] }
+/** 공통 입력에 한 장의 변환을 채운다(기본값이면 transform 키 없음). */
+export function withPhotoTransform(inputs: AlbumInputs, transform: PhotoTransform | undefined): AlbumInputs {
+  const overrides = { ...inputs.overrides };
+  delete overrides.transform;
+  if (transform && !isDefaultTransform(transform)) overrides.transform = transform;
+  return { ...inputs, overrides };
+}
+
+/** transforms: 묶음 스냅숏의 장별 변환 키(originals와 같은 순서). 단일 스냅숏은 inputs 안의 overrides.transform으로 비교한다. */
+export interface EditorSnapshot { original: Blob | null; inputs: string; originals?: readonly Blob[]; transforms?: readonly string[] }
 export function editorSnapshot(original: Blob | null, inputs: AlbumInputs, slots: FrameSlots): EditorSnapshot {
   const { date, cameraId, filmId, iso, aperture, shutter, photographer, overrides } = inputs;
   const logo = overrides.logo;
   const renderedLogo = slots.logo;
-  return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, parseCaptionLayout(overrides.layout), overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, logo?.kind, logo?.kind === 'source' ? logo.source : logo?.kind === 'text' ? logo.text : null, slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, renderedLogo]) };
+  return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, parseCaptionLayout(overrides.layout), overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, logo?.kind, logo?.kind === 'source' ? logo.source : logo?.kind === 'text' ? logo.text : null, slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, renderedLogo, transformKey(overrides.transform)]) };
 }
-export function editorBatchSnapshot(originals: readonly Blob[], inputs: AlbumInputs, slots: FrameSlots): EditorSnapshot {
-  return { ...editorSnapshot(originals[0] ?? null, inputs, slots), originals: [...originals] };
+export function editorBatchSnapshot(originals: readonly Blob[], inputs: AlbumInputs, slots: FrameSlots, transforms: readonly (PhotoTransform | undefined)[] = []): EditorSnapshot {
+  return { ...editorSnapshot(originals[0] ?? null, inputs, slots), originals: [...originals], transforms: originals.map((_, index) => transformKey(transforms[index])) };
 }
 export function hasUnsavedEdits(current: EditorSnapshot | null, saved: EditorSnapshot | null): boolean {
   if (!current) return false;
   if (!saved || current.original !== saved.original || current.inputs !== saved.inputs) return true;
   const currentOriginals = current.originals ?? (current.original ? [current.original] : []);
   const savedOriginals = saved.originals ?? (saved.original ? [saved.original] : []);
-  return currentOriginals.length !== savedOriginals.length || currentOriginals.some((original, index) => original !== savedOriginals[index]);
+  if (currentOriginals.length !== savedOriginals.length || currentOriginals.some((original, index) => original !== savedOriginals[index])) return true;
+  // 장별 변환 — 없는 쪽은 기본값으로 본다
+  const defaultKey = transformKey(undefined);
+  return currentOriginals.some((_, index) => (current.transforms?.[index] ?? defaultKey) !== (saved.transforms?.[index] ?? defaultKey));
+}
+
+/**
+ * 앨범에서 연 사진의 편집기 상태. 저장된 변환은 그 장에 두고 공통 입력(overrides)에서는 뺀다.
+ * albumSavedSnapshot은 장 단위(변환 포함), savedSnapshot은 편집기 묶음 단위(장별 변환 키 포함)다.
+ */
+export function openedAlbumState(original: Blob, inputs: AlbumInputs, slots: FrameSlots): { transform: PhotoTransform; commonInputs: AlbumInputs; albumSavedSnapshot: EditorSnapshot; savedSnapshot: EditorSnapshot } {
+  const transform = parsePhotoTransform(inputs.overrides.transform);
+  const commonInputs = withPhotoTransform(inputs, undefined);
+  return {
+    transform, commonInputs,
+    albumSavedSnapshot: editorSnapshot(original, withPhotoTransform(inputs, transform), slots),
+    savedSnapshot: editorBatchSnapshot([original], commonInputs, slots, [transform]),
+  };
 }
 
 export interface AlbumTrackedPhoto {
@@ -122,6 +149,8 @@ export interface AlbumTrackedPhoto {
   original: Blob;
   albumId: string | null;
   albumSavedSnapshot?: EditorSnapshot;
+  /** 이 장의 방향 변환(없으면 기본값) */
+  transform?: PhotoTransform;
 }
 
 export function markAlbumPhotoSaved<T extends AlbumTrackedPhoto>(photos: readonly T[], photoId: string, albumId: string, snapshot: EditorSnapshot): T[] {
@@ -129,12 +158,12 @@ export function markAlbumPhotoSaved<T extends AlbumTrackedPhoto>(photos: readonl
 }
 
 export function isAlbumPhotoCurrent(photo: AlbumTrackedPhoto, inputs: AlbumInputs, slots: FrameSlots): boolean {
-  return Boolean(photo.albumId && photo.albumSavedSnapshot && !hasUnsavedEdits(editorSnapshot(photo.original, inputs, slots), photo.albumSavedSnapshot));
+  return Boolean(photo.albumId && photo.albumSavedSnapshot && !hasUnsavedEdits(editorSnapshot(photo.original, withPhotoTransform(inputs, photo.transform), slots), photo.albumSavedSnapshot));
 }
 
 export function savedBatchSnapshot(photos: readonly AlbumTrackedPhoto[], inputs: AlbumInputs, slots: FrameSlots): EditorSnapshot | null {
   if (!photos.length || !photos.every((photo) => isAlbumPhotoCurrent(photo, inputs, slots))) return null;
-  return editorBatchSnapshot(photos.map((photo) => photo.original), inputs, slots);
+  return editorBatchSnapshot(photos.map((photo) => photo.original), inputs, slots, photos.map((photo) => photo.transform));
 }
 
 export async function deleteAlbumPhoto(id: string): Promise<void> {

@@ -55,8 +55,9 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .empty-state { width: 100%; position: relative; min-height: 400px; display: flex; align-items: end; overflow: hidden; }
 .empty-art { position: absolute; inset: 0; background-image: linear-gradient(0deg, #ffffff 0%, #ffffffd9 28%, #ffffff00 70%), url('/film-empty.webp'); background-position: center, center 48%; background-size: cover; }
 .empty-copy { position: relative; z-index: 1; padding: clamp(24px, 3vw, 42px); }
-.photo-meta { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0 0; }
-.photo-meta span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.photo-meta { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 0 0; }
+.photo-meta > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.photo-meta-end { flex: none; }
 .preview-actions { padding-top: 18px; }
 .form-stack, .preset-form-fields { display: grid; gap: 16px; }
 .form-stack { margin-top: 20px; }

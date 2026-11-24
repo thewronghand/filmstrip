@@ -9,6 +9,7 @@ import { calculateLayout } from '@/lib/layout';
 import type { FrameSlots, SlotOverrides } from '@/lib/slots';
 import { deleteObjectBatches, downloadObjects, uploadObject } from '@/lib/storage-objects';
 import { createClient } from '@/lib/supabase/browser';
+import { DEFAULT_TRANSFORM, isDefaultTransform, parsePhotoTransform, transformedSize, type PhotoTransform } from '@/lib/transform';
 
 export interface AlbumInputs {
   date: string;
@@ -57,6 +58,13 @@ export interface RenderedAlbumImages {
   placeholder: string | null;
 }
 
+/** slot_overrides를 정규화한다 — layout은 허용 값으로, transform은 파싱해 기본값이면 키를 뺀다(옛 데이터·저장 payload 공통). */
+export function normalizeSlotOverrides(overrides: SlotOverrides | null | undefined): SlotOverrides {
+  const { transform, ...rest } = overrides ?? {};
+  const parsed = parsePhotoTransform(transform);
+  return { ...rest, layout: parseCaptionLayout(rest.layout), ...(isDefaultTransform(parsed) ? {} : { transform: parsed }) };
+}
+
 export function thumbnailDimensions(width: number, height: number): { width: number; height: number } {
   const scale = Math.min(1, 1200 / Math.max(width, height));
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
@@ -66,16 +74,17 @@ function canvasJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
   return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('이미지를 만들지 못했습니다.')), 'image/jpeg', quality));
 }
 
-export async function renderAlbumImages(image: HTMLImageElement, slots: FrameSlots, logo: HTMLImageElement | null): Promise<RenderedAlbumImages> {
+export async function renderAlbumImages(image: HTMLImageElement, slots: FrameSlots, logo: HTMLImageElement | null, transform: PhotoTransform = DEFAULT_TRANSFORM): Promise<RenderedAlbumImages> {
   await loadFrameFonts(slots);
-  const layout = calculateLayout(image.naturalWidth, image.naturalHeight);
+  const size = transformedSize(image.naturalWidth, image.naturalHeight, transform);
+  const layout = calculateLayout(size.width, size.height);
   const canvas = document.createElement('canvas');
   const thumbnailCanvas = document.createElement('canvas');
   try {
     canvas.width = layout.width; canvas.height = layout.height;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('이미지를 만들지 못했습니다.');
-    drawFrame(context, image, slots, logo, 1, true);
+    drawFrame(context, image, slots, logo, 1, true, transform);
     const rendered = await canvasJpeg(canvas, 0.92);
     const thumbnail = thumbnailDimensions(layout.width, layout.height);
     thumbnailCanvas.width = thumbnail.width; thumbnailCanvas.height = thumbnail.height;
@@ -100,7 +109,8 @@ export async function prepareAlbumPhoto<T extends { original: Blob }>(photo: T, 
   try {
     if (!image.naturalWidth || !image.naturalHeight) throw new Error('사진을 읽을 수 없습니다.');
     const width = image.naturalWidth; const height = image.naturalHeight;
-    const images = await renderAlbumImages(image, slots, logo);
+    // 원본 크기는 그대로 기록하고, 완성본·썸네일은 이 장의 변환(inputs.overrides.transform)으로 그린다
+    const images = await renderAlbumImages(image, slots, logo, parsePhotoTransform(inputs.overrides.transform));
     return { photo, width, height, images, inputs, snapshot: editorSnapshot(photo.original, inputs, slots) };
   } finally { image.removeAttribute('src'); }
 }
@@ -135,7 +145,7 @@ export async function loadAlbumPhoto(id: string): Promise<{ id: string; image: H
       cameraId: photo.camera_id && cameras.data.some((camera: { id: string }) => camera.id === photo.camera_id) ? photo.camera_id : 'none',
       filmId: photo.film_id && films.data.some((film: { id: string }) => film.id === photo.film_id) ? photo.film_id : 'none',
       iso: photo.iso, aperture: photo.aperture, shutter: photo.shutter, photographer: photo.photographer,
-      overrides: { ...photo.slot_overrides, layout: parseCaptionLayout(photo.slot_overrides?.layout) },
+      overrides: normalizeSlotOverrides(photo.slot_overrides),
     },
   };
 }
@@ -192,7 +202,7 @@ export async function saveAlbumPhoto(input: SaveAlbumPhoto, onProgress?: (progre
       camera_id: input.inputs.cameraId === 'none' ? null : input.inputs.cameraId,
       film_id: input.inputs.filmId === 'none' ? null : input.inputs.filmId,
       iso: input.inputs.iso, aperture: input.inputs.aperture, shutter: input.inputs.shutter,
-      photographer: input.inputs.photographer, slot_overrides: { ...input.inputs.overrides, layout: parseCaptionLayout(input.inputs.overrides.layout) },
+      photographer: input.inputs.photographer, slot_overrides: normalizeSlotOverrides(input.inputs.overrides),
       rendered_key: renderedKey, rendered_width: input.images.renderedWidth, rendered_height: input.images.renderedHeight, rendered_format: 'jpeg',
       thumbnail_key: thumbnailKey, thumbnail_width: input.images.thumbnailWidth, thumbnail_height: input.images.thumbnailHeight,
     };

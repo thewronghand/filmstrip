@@ -13,9 +13,10 @@ import { runSequential, type BatchStatus } from '@/lib/batch';
 import { describeError } from '@/lib/errors';
 import { canCompleteSave, DEFAULT_SAVE_TARGETS, initialPublicChoice, readPublicChoice, readSaveTargets, writePublicChoice, writeSaveTargets, type ExportResult, type SaveTargets } from '@/lib/save-targets';
 import type { EditorSnapshot } from '@/lib/album-gallery';
+import type { PhotoTransform } from '@/lib/transform';
 
 // albumPublic: 앨범에 실제로 저장돼 있는 이 장의 공개 여부(앨범에 없으면 undefined). 팝오버를 닫았다 열어도 유지되도록 편집기가 들고 있다.
-export interface SavePhoto { id: string; name: string; original: Blob; albumId: string | null; newId: string; albumSaved?: boolean; albumPublic?: boolean }
+export interface SavePhoto { id: string; name: string; original: Blob; albumId: string | null; newId: string; albumSaved?: boolean; albumPublic?: boolean; transform?: PhotoTransform }
 export interface PreparedSave {
   photo: SavePhoto;
   images: RenderedAlbumImages;

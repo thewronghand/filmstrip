@@ -317,6 +317,24 @@ describe('album persistence', () => {
     }
   });
 
+  it('persists the photo transform in slot_overrides and parses it back', async () => {
+    const turned = { ...inputs, overrides: { ...inputs.overrides, transform: { rotate: 270 as const, flipX: true } } };
+    const saved = await saveAlbumPhoto({ id: null, original, originalWidth: 6000, originalHeight: 4000, images, inputs: turned });
+    expect(mocks.db.rows.photos[0].slot_overrides).toEqual({ ...inputs.overrides, layout: 'classic', transform: { rotate: 270, flipX: true } });
+    expect((await loadAlbumPhoto(saved.id)).inputs.overrides).toEqual({ ...inputs.overrides, layout: 'classic', transform: { rotate: 270, flipX: true } });
+    // 기본값은 키를 남기지 않는다
+    await saveAlbumPhoto({ id: saved.id, original, originalWidth: 6000, originalHeight: 4000, images, inputs: { ...inputs, overrides: { ...inputs.overrides, transform: { rotate: 0, flipX: false } } } });
+    expect(mocks.db.rows.photos[0].slot_overrides).not.toHaveProperty('transform');
+  });
+
+  it('reads legacy and invalid saved transforms as no transform', async () => {
+    const saved = await saveAlbumPhoto({ id: null, original, originalWidth: 6000, originalHeight: 4000, images, inputs });
+    for (const transform of [undefined, null, { rotate: 45, flipX: false }, { rotate: 90 }, 'left']) {
+      mocks.db.rows.photos[0].slot_overrides = { topLeft: 'legacy', transform };
+      expect((await loadAlbumPhoto(saved.id)).inputs.overrides).toEqual({ topLeft: 'legacy', layout: 'classic' });
+    }
+  });
+
   it.each(['classic', 'film', 'camera', 'photographer'] as const)('uses the shared %s layout for every batch album image and exported file', async (layout) => {
     const batchInputs: AlbumInputs = { ...inputs, overrides: { layout } };
     const slots = deriveSlots({

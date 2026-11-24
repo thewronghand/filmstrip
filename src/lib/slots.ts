@@ -1,5 +1,6 @@
 import type { Camera, Film } from '@/lib/models';
 import { CAPTION_LAYOUT_PRESETS, parseCaptionLayout, type CaptionField, type CaptionLayoutId } from '@/lib/caption-presets';
+import type { PhotoTransform } from '@/lib/transform';
 
 export type TextSlot = 'topLeft' | 'bottomLeft' | 'topRight' | 'bottomRight';
 export type LogoSlot =
@@ -7,7 +8,8 @@ export type LogoSlot =
   | { kind: 'text'; text: string }
   | { kind: 'none' };
 export type LogoOverride = { kind: 'source'; source: 'camera' | 'film' } | { kind: 'text'; text: string } | { kind: 'none' };
-export type SlotOverrides = Partial<Record<TextSlot, string>> & { logo?: LogoOverride; layout?: CaptionLayoutId };
+/** transform은 장별 사진 방향 — 편집기 공통 overrides에는 두지 않고 저장·렌더 직전에 그 장의 값으로 채운다. */
+export type SlotOverrides = Partial<Record<TextSlot, string>> & { logo?: LogoOverride; layout?: CaptionLayoutId; transform?: PhotoTransform };
 export type FrameSlots = Record<TextSlot, string> & { logo: LogoSlot };
 export interface FrameInputs {
   date: string;
