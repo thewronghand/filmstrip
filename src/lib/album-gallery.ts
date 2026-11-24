@@ -5,7 +5,7 @@ import { disablePublicColumn, isMissingPublicColumn, publicColumnAvailable, retr
 import { parseCaptionLayout } from '@/lib/caption-presets';
 import { deleteObjectBatches } from '@/lib/storage-objects';
 import { requestDownloadUrls } from '@/lib/storage';
-import type { FrameSlots } from '@/lib/slots';
+import { exposureSpecKey, type FrameSlots } from '@/lib/slots';
 import { isDefaultTransform, parsePhotoTransform, transformKey, type PhotoTransform } from '@/lib/transform';
 import { createClient } from '@/lib/supabase/browser';
 
@@ -114,7 +114,7 @@ export function editorSnapshot(original: Blob | null, inputs: AlbumInputs, slots
   const { date, cameraId, filmId, iso, aperture, shutter, photographer, overrides } = inputs;
   const logo = overrides.logo;
   const renderedLogo = slots.logo;
-  return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, parseCaptionLayout(overrides.layout), overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, logo?.kind, logo?.kind === 'source' ? logo.source : logo?.kind === 'text' ? logo.text : null, slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, renderedLogo, transformKey(overrides.transform)]) };
+  return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, parseCaptionLayout(overrides.layout), overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, logo?.kind, logo?.kind === 'source' ? logo.source : logo?.kind === 'text' ? logo.text : null, slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, renderedLogo, transformKey(overrides.transform), exposureSpecKey(overrides.exposureSpec)]) };
 }
 export function editorBatchSnapshot(originals: readonly Blob[], inputs: AlbumInputs, slots: FrameSlots, transforms: readonly (PhotoTransform | undefined)[] = []): EditorSnapshot {
   return { ...editorSnapshot(originals[0] ?? null, inputs, slots), originals: [...originals], transforms: originals.map((_, index) => transformKey(transforms[index])) };

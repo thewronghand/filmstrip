@@ -6,7 +6,7 @@ import { parseCaptionLayout } from '@/lib/caption-presets';
 import { loadFrameFonts } from '@/lib/font';
 import { drawFrame } from '@/lib/frame';
 import { calculateLayout } from '@/lib/layout';
-import type { FrameSlots, SlotOverrides } from '@/lib/slots';
+import { isDefaultExposureSpec, parseExposureSpec, type FrameSlots, type SlotOverrides } from '@/lib/slots';
 import { deleteObjectBatches, downloadObjects, uploadObject } from '@/lib/storage-objects';
 import { createClient } from '@/lib/supabase/browser';
 import { DEFAULT_TRANSFORM, isDefaultTransform, parsePhotoTransform, transformedSize, type PhotoTransform } from '@/lib/transform';
@@ -58,11 +58,16 @@ export interface RenderedAlbumImages {
   placeholder: string | null;
 }
 
-/** slot_overrides를 정규화한다 — layout은 허용 값으로, transform은 파싱해 기본값이면 키를 뺀다(옛 데이터·저장 payload 공통). */
+/** slot_overrides를 정규화한다 — layout은 허용 값으로, transform·exposureSpec은 파싱해 기본값이면 키를 뺀다(옛 데이터·저장 payload 공통). */
 export function normalizeSlotOverrides(overrides: SlotOverrides | null | undefined): SlotOverrides {
-  const { transform, ...rest } = overrides ?? {};
+  const { transform, exposureSpec, ...rest } = overrides ?? {};
   const parsed = parsePhotoTransform(transform);
-  return { ...rest, layout: parseCaptionLayout(rest.layout), ...(isDefaultTransform(parsed) ? {} : { transform: parsed }) };
+  const spec = parseExposureSpec(exposureSpec);
+  return {
+    ...rest, layout: parseCaptionLayout(rest.layout),
+    ...(isDefaultTransform(parsed) ? {} : { transform: parsed }),
+    ...(isDefaultExposureSpec(spec) ? {} : { exposureSpec: spec }),
+  };
 }
 
 export function thumbnailDimensions(width: number, height: number): { width: number; height: number } {

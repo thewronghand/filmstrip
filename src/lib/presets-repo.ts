@@ -13,16 +13,34 @@ export interface RestoreProgress { stage: 'upload' | 'save'; completed: number; 
 export interface PresetReadResult extends PresetData { failedLogoIds: string[] }
 function definitelyRejected(status: number): boolean { return status >= 400 && status < 500 && status !== 408 && status !== 429; }
 
+// 0005 마이그레이션 전 DB에는 cameras 노출 칸이 없다 — 그 칸 없이 읽고 쓰고, 프리셋 모달의 노출 입력을 숨긴다.
+let exposureColumnsAvailable = true;
+export function cameraExposureAvailable(): boolean { return exposureColumnsAvailable; }
+export function isMissingExposureColumn(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { code?: unknown; message?: unknown };
+  return (candidate.code === '42703' || candidate.code === 'PGRST204')
+    && typeof candidate.message === 'string' && /\b(?:auto_exposure|aperture_spec|shutter_spec)\b/i.test(candidate.message);
+}
+/** 노출 칸이 없다는 오류면 이 세션 동안 그 칸을 끄고 한 번 다시 실행한다. */
+async function retryWithoutExposure<T extends { error: unknown }>(run: () => PromiseLike<T>): Promise<T> {
+  const result = await run();
+  if (!exposureColumnsAvailable || !isMissingExposureColumn(result.error)) return result;
+  exposureColumnsAvailable = false;
+  return run();
+}
+function cameraColumns(): string { return `id,brand,model,lens,logo_id${exposureColumnsAvailable ? ',auto_exposure,aperture_spec,shutter_spec' : ''}`; }
+
 async function readRows(client: Client): Promise<PresetRows> {
   const [cameras, films, logos] = await Promise.all([
-    client.from('cameras').select('id,brand,model,lens,logo_id'),
+    retryWithoutExposure(() => client.from('cameras').select(cameraColumns())),
     client.from('films').select('id,brand,name,iso,logo_id'),
     client.from('logos').select('id,storage_key,mime,bytes,width,height,source_url,title'),
   ]);
   if (cameras.error) throw cameras.error;
   if (films.error) throw films.error;
   if (logos.error) throw logos.error;
-  return { cameras: cameras.data as CameraRow[], films: films.data as FilmRow[], logos: logos.data as LogoRow[] };
+  return { cameras: cameras.data as unknown as CameraRow[], films: films.data as FilmRow[], logos: logos.data as LogoRow[] };
 }
 
 function referencedLogoIds(rows: Pick<PresetRows, 'cameras' | 'films'>): Set<string> {
@@ -115,7 +133,7 @@ export async function savePreset(store: 'cameras' | 'films', value: Camera | Fil
       if (result.error) { writeRejected = definitelyRejected(result.status); throw result.error; }
     }
     if (store === 'cameras' && 'model' in value) {
-      const result = await client.from('cameras').upsert(cameraToRow(value), { onConflict: 'user_id,id', defaultToNull: false });
+      const result = await retryWithoutExposure(() => client.from('cameras').upsert(cameraToRow(value, exposureColumnsAvailable), { onConflict: 'user_id,id', defaultToNull: false }));
       if (result.error) { writeRejected = definitelyRejected(result.status); throw result.error; }
     } else if (store === 'films' && 'iso' in value) {
       const result = await client.from('films').upsert(filmToRow(value), { onConflict: 'user_id,id', defaultToNull: false });
@@ -183,7 +201,7 @@ export async function replacePresets(data: PresetData, onProgress?: (progress: R
       if (generation === cacheGeneration) for (const { row, logo } of staged) logoCache.set(row.storage_key, logo.blob);
     }
     if (data.cameras.length) {
-      const result = await client.from('cameras').upsert(data.cameras.map(cameraToRow), { onConflict: 'user_id,id', defaultToNull: false });
+      const result = await retryWithoutExposure(() => client.from('cameras').upsert(data.cameras.map((camera) => cameraToRow(camera, exposureColumnsAvailable)), { onConflict: 'user_id,id', defaultToNull: false }));
       if (result.error) { writeRejected = definitelyRejected(result.status); throw result.error; }
     }
     if (data.films.length) {

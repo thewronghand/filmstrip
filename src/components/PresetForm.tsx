@@ -2,6 +2,7 @@
 
 import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import { Banner } from '@astryxdesign/core/Banner';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { FormLayout } from '@astryxdesign/core/FormLayout';
 import { Grid } from '@astryxdesign/core/Grid';
 import { HStack } from '@astryxdesign/core/HStack';
@@ -31,6 +32,10 @@ export interface PresetDraft {
   brand: string;
   name: string;
   lens: string;
+  /** 카메라 자동 노출과 띠에 쓸 스펙(카메라만) */
+  autoExposure?: boolean;
+  apertureSpec?: string;
+  shutterSpec?: string;
   iso: number | null;
   logoId?: string;
   pendingLogo?: StoredLogo;
@@ -52,6 +57,8 @@ interface Props {
   error: string;
   working: boolean;
   isActive: boolean;
+  /** 0005 미적용 DB면 false — 노출 입력을 숨긴다 */
+  exposureAvailable?: boolean;
   onChange: (draft: PresetDraft) => void;
   onInputEdited: (key: string) => void;
   onSearch: () => void;
@@ -61,7 +68,7 @@ interface Props {
   onSave: (event: FormEvent<HTMLElement>) => void;
 }
 
-export function PresetForm({ draft, selectedLogo, candidates, appliedSearch, hasMore, error, working, isActive, onChange, onInputEdited, onSearch, onMore, onChooseLogo, onUploadLogo, onSave }: Props) {
+export function PresetForm({ draft, selectedLogo, candidates, appliedSearch, hasMore, error, working, isActive, exposureAvailable = true, onChange, onInputEdited, onSearch, onMore, onChooseLogo, onUploadLogo, onSave }: Props) {
   const logoInput = useRef<HTMLInputElement>(null);
   return <VStack as="form" id="preset-drawer-form" className="preset-drawer-form" onSubmit={onSave} onInputCapture={(event) => {
     if (!draft.dirty && event.target instanceof HTMLInputElement && event.target.getAttribute('role') === 'spinbutton') onInputEdited(draft.key);
@@ -71,6 +78,13 @@ export function PresetForm({ draft, selectedLogo, candidates, appliedSearch, has
       <FloatingField hasValue={Boolean(draft.brand)}><TextInput size="lg" label="브랜드" aria-label="브랜드" isRequired hasAutoFocus isDisabled={working} value={draft.brand} placeholder={draft.kind === 'camera' ? '예: Kyocera' : '예: Kodak'} onChange={(brand) => onChange(updateDraftBrand(draft, brand))} /></FloatingField>
       <FloatingField hasValue={Boolean(draft.name)}><TextInput size="lg" label={draft.kind === 'camera' ? '기종' : '필름 이름'} aria-label={draft.kind === 'camera' ? '기종' : '필름 이름'} isRequired isDisabled={working} value={draft.name} placeholder={draft.kind === 'camera' ? '예: Samurai' : '예: Gold 200'} onChange={(name) => onChange({ ...draft, name, dirty: true })} /></FloatingField>
       {draft.kind === 'camera' ? <FloatingField hasValue={Boolean(draft.lens)}><TextInput size="lg" label="렌즈" aria-label="렌즈" isDisabled={working} value={draft.lens} placeholder="예: 25-75mm F3.5-4.3" onChange={(lens) => onChange({ ...draft, lens, dirty: true })} /></FloatingField> : <FloatingField hasValue={draft.iso !== null}><NumberInput size="lg" label="ISO" aria-label="ISO" isRequired isDisabled={working} value={draft.iso} hasClear isIntegerOnly min={1} max={1000000} placeholder="예: 200" onChange={(iso) => onChange({ ...draft, iso, dirty: true })} /></FloatingField>}
+      {draft.kind === 'camera' && exposureAvailable && <>
+        <CheckboxInput label="자동 노출" value={Boolean(draft.autoExposure)} isDisabled={working} onChange={(autoExposure) => onChange({ ...draft, autoExposure, dirty: true })} />
+        {draft.autoExposure && <>
+          <FloatingField hasValue={Boolean(draft.apertureSpec)}><TextInput size="lg" label="조리개 스펙" aria-label="조리개 스펙" isDisabled={working} value={draft.apertureSpec ?? ''} placeholder="예: F3.5" onChange={(apertureSpec) => onChange({ ...draft, apertureSpec, dirty: true })} /></FloatingField>
+          <FloatingField hasValue={Boolean(draft.shutterSpec)}><TextInput size="lg" label="셔터 스펙" aria-label="셔터 스펙" isDisabled={working} value={draft.shutterSpec ?? ''} placeholder="예: 1/60–1/500s" onChange={(shutterSpec) => onChange({ ...draft, shutterSpec, dirty: true })} /></FloatingField>
+        </>}
+      </>}
     </FormLayout>
     <VStack className="logo-editor" role="group" tabIndex={0} aria-label="브랜드 로고 영역" onPaste={(event) => {
       if (!isActive || working) return;

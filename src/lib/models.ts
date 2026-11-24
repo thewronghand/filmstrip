@@ -4,6 +4,12 @@ export interface Camera {
   model: string;
   lens: string;
   logoId?: string;
+  /** 자동 노출(똑딱이) 카메라. 없으면 꺼짐 */
+  autoExposure?: boolean;
+  /** 자동 노출일 때 띠에 쓸 조리개 스펙(자유 입력, 예 F3.5). 없으면 빈 값 */
+  apertureSpec?: string;
+  /** 자동 노출일 때 띠에 쓸 셔터 스펙(자유 입력, 예 1/60–1/500s). 없으면 빈 값 */
+  shutterSpec?: string;
 }
 
 export interface Film {

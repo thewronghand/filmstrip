@@ -101,3 +101,27 @@ describe('editor transform state', () => {
     expect(isAlbumPhotoCurrent(turned[0], opened.commonInputs, slots)).toBe(false);
   });
 });
+
+describe('exposure spec overrides', () => {
+  it('stores only a non-default choice and reads old or invalid data as both on', async () => {
+    const { normalizeSlotOverrides } = await import('@/lib/album');
+    expect(normalizeSlotOverrides({ exposureSpec: { aperture: true, shutter: true } })).not.toHaveProperty('exposureSpec');
+    expect(normalizeSlotOverrides({ exposureSpec: { aperture: false, shutter: true } }).exposureSpec).toEqual({ aperture: false, shutter: true });
+    expect(normalizeSlotOverrides({})).not.toHaveProperty('exposureSpec');
+    expect(normalizeSlotOverrides(JSON.parse('{"exposureSpec":{"aperture":"no","shutter":false}}'))).not.toHaveProperty('exposureSpec');
+    expect(normalizeSlotOverrides(null)).not.toHaveProperty('exposureSpec');
+  });
+  it('marks a spec choice change as an unsaved edit and keeps it in the common inputs of an opened photo', () => {
+    const original = new Blob(['o']);
+    const changed = { ...inputs, overrides: { exposureSpec: { aperture: false, shutter: true } } };
+    const saved = editorSnapshot(original, inputs, slots);
+    expect(hasUnsavedEdits(editorSnapshot(original, changed, slots), saved)).toBe(true);
+    expect(hasUnsavedEdits(editorSnapshot(original, { ...inputs, overrides: { exposureSpec: { aperture: true, shutter: true } } }, slots), saved)).toBe(false);
+    const opened = openedAlbumState(original, changed, slots);
+    expect(opened.commonInputs.overrides.exposureSpec).toEqual({ aperture: false, shutter: true });
+    const photo: AlbumTrackedPhoto = { id: 'a', original, albumId: 'album-a', albumSavedSnapshot: opened.albumSavedSnapshot };
+    expect(isAlbumPhotoCurrent(photo, opened.commonInputs, slots)).toBe(true);
+    expect(isAlbumPhotoCurrent(photo, inputs, slots)).toBe(false);
+  });
+});
+

@@ -26,6 +26,16 @@ function validLogoId(value: unknown): boolean { return value === undefined || is
 function validateCamera(value: unknown): value is Camera {
   return isRecord(value) && isText(value.id) && isText(value.brand) && isText(value.model) && typeof value.lens === 'string' && validLogoId(value.logoId);
 }
+// 노출 칸은 옛 백업에 없다 — 없거나 타입이 틀리면 기본값(꺼짐·빈 값)으로 보고, 기본값이면 키를 뺀다
+function parseCamera({ id, brand, model, lens, logoId, autoExposure, apertureSpec, shutterSpec }: Camera): Camera {
+  const unknownFields: Record<string, unknown> = { autoExposure, apertureSpec, shutterSpec };
+  return {
+    id, brand, model, lens, ...(logoId ? { logoId } : {}),
+    ...(unknownFields.autoExposure === true ? { autoExposure: true } : {}),
+    ...(typeof unknownFields.apertureSpec === 'string' && unknownFields.apertureSpec ? { apertureSpec: unknownFields.apertureSpec } : {}),
+    ...(typeof unknownFields.shutterSpec === 'string' && unknownFields.shutterSpec ? { shutterSpec: unknownFields.shutterSpec } : {}),
+  };
+}
 function validateFilm(value: unknown): value is Film {
   return isRecord(value) && isText(value.id) && isText(value.brand) && isText(value.name) && typeof value.iso === 'number' && Number.isInteger(value.iso) && value.iso > 0 && value.iso <= 1000000 && validLogoId(value.logoId);
 }
@@ -53,7 +63,7 @@ export function parseBackup(json: string): PresetData {
   if (!isRecord(input) || input.version !== 1 || !Array.isArray(input.cameras) || !Array.isArray(input.films) || !Array.isArray(input.logos) || !input.cameras.every(validateCamera) || !input.films.every(validateFilm)) {
     throw new Error('지원하지 않거나 잘못된 백업 파일입니다.');
   }
-  const cameras: Camera[] = input.cameras.map(({ id, brand, model, lens, logoId }: Camera) => ({ id, brand, model, lens, ...(logoId ? { logoId } : {}) }));
+  const cameras: Camera[] = input.cameras.map(parseCamera);
   const films: Film[] = input.films.map(({ id, brand, name, iso, logoId }: Film) => ({ id, brand, name, iso, ...(logoId ? { logoId } : {}) }));
   const logos = input.logos.map(parseLogo);
   assertUnique(cameras.map((item) => item.id));

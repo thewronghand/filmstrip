@@ -105,4 +105,49 @@ describe('caption slots', () => {
       expect(changeCaptionLayout({ topRight: '직접 입력', logo }, 'camera')).toEqual({ layout: 'camera', logo });
     }
   });
+
+  it.each([
+    ['5.6', 'F5.6'], ['8', 'F8'], ['f8', 'f8'], ['F2.8', 'F2.8'], ['Auto', 'Auto'], ['자동', '자동'],
+  ])('formats aperture %s as %s', (aperture, expected) => {
+    expect(deriveSlots({ ...input, iso: '', shutter: '', aperture }).topLeft).toBe(expected);
+  });
+  it.each([
+    ['1/500', '1/500s'], ['2', '2s'], ['0.5', '0.5s'], ['1/125s', '1/125s'], ['Auto', 'Auto'], ['자동', '자동'],
+  ])('formats shutter %s as %s', (shutter, expected) => {
+    expect(deriveSlots({ ...input, iso: '', aperture: '', shutter }).topLeft).toBe(expected);
+  });
+  it.each([
+    ['400', 'ISO400'], ['ISO400', 'ISO400'], ['iso200', 'iso200'], ['Auto', 'Auto'], ['자동', '자동'],
+  ])('formats ISO %s as %s', (iso, expected) => {
+    expect(deriveSlots({ ...input, aperture: '', shutter: '', iso }).topLeft).toBe(expected);
+  });
 });
+
+describe('auto exposure camera', () => {
+  const auto = { ...input, iso: '400', camera: { ...input.camera!, autoExposure: true, apertureSpec: 'F3.5', shutterSpec: '1/60–1/500s' } };
+  it.each([
+    [undefined, 'ISO400 AUTO (F3.5 1/60–1/500s)'],
+    [{ aperture: true, shutter: false }, 'ISO400 AUTO (F3.5)'],
+    [{ aperture: false, shutter: true }, 'ISO400 AUTO (1/60–1/500s)'],
+    [{ aperture: false, shutter: false }, 'ISO400 AUTO'],
+  ])('writes the spec choice %j', (exposureSpec, expected) => {
+    expect(deriveSlots(auto, exposureSpec ? { exposureSpec } : {}).topLeft).toBe(expected);
+  });
+  it('omits ISO when it is empty', () => {
+    expect(deriveSlots({ ...auto, iso: '' }).topLeft).toBe('AUTO (F3.5 1/60–1/500s)');
+  });
+  it('drops the parentheses when the preset specs are empty', () => {
+    expect(deriveSlots({ ...auto, camera: { ...auto.camera, apertureSpec: '', shutterSpec: ' ' } }).topLeft).toBe('ISO400 AUTO');
+    expect(deriveSlots({ ...auto, camera: { ...auto.camera, apertureSpec: undefined } }).topLeft).toBe('ISO400 AUTO (1/60–1/500s)');
+  });
+  it('ignores the aperture and shutter inputs left on the photo', () => {
+    expect(auto.aperture).toBe('5.6');
+    expect(deriveSlots(auto).topLeft).not.toContain('5.6');
+    expect(deriveSlots({ ...auto, camera: { ...auto.camera, autoExposure: false } }).topLeft).toBe('ISO400 F5.6 1/500s');
+  });
+  it('keeps the spec choice when the caption layout changes', () => {
+    const overrides: SlotOverrides = { exposureSpec: { aperture: false, shutter: true } };
+    expect(changeCaptionLayout(overrides, 'film').exposureSpec).toEqual({ aperture: false, shutter: true });
+  });
+});
+

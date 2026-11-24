@@ -38,3 +38,18 @@ describe('backup JSON', () => {
   });
 
 });
+
+describe('backup camera exposure', () => {
+  const exposure = { id: 'auto', brand: 'Kyocera', model: 'Samurai', lens: '', autoExposure: true, apertureSpec: 'F3.5', shutterSpec: '1/60–1/500s' };
+  it('round-trips the camera exposure fields', async () => {
+    const restored = parseBackup(await serializeBackup({ ...data, cameras: [...data.cameras, exposure] }));
+    expect(restored.cameras[1]).toEqual(exposure);
+  });
+  it('reads an old backup without the keys and wrong types as off and empty', () => {
+    const base = { version: 1, films: [], logos: [] };
+    const old = parseBackup(JSON.stringify({ ...base, cameras: [{ id: 'c', brand: 'B', model: 'M', lens: '' }] }));
+    expect(old.cameras[0]).toEqual({ id: 'c', brand: 'B', model: 'M', lens: '' });
+    const wrong = parseBackup(JSON.stringify({ ...base, cameras: [{ id: 'c', brand: 'B', model: 'M', lens: '', autoExposure: 'yes', apertureSpec: 5, shutterSpec: null }] }));
+    expect(wrong.cameras[0]).toEqual({ id: 'c', brand: 'B', model: 'M', lens: '' });
+  });
+});

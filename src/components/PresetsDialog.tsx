@@ -26,7 +26,7 @@ import { PresetForm, type PresetDraft, type PresetKind } from '@/components/Pres
 import { parseBackup } from '@/lib/backup';
 import { defaultLogoSearch, downloadLogo, emptyLogoSearch, prepareUploadedLogo, searchLogos, updateLogoSearch, type LogoCandidate } from '@/lib/commons';
 import type { Camera, Film, PresetData, StoredLogo } from '@/lib/models';
-import { deletePreset, readPresets, replacePresets, savePreset, type RestoreProgress } from '@/lib/presets-repo';
+import { cameraExposureAvailable, deletePreset, readPresets, replacePresets, savePreset, type RestoreProgress } from '@/lib/presets-repo';
 
 interface DeleteTarget { kind: PresetKind; id: string }
 interface Props { isOpen: boolean; onOpenChange: (open: boolean) => void; data: PresetData; loading: boolean; onDataChange: (data: PresetData) => void }
@@ -37,9 +37,16 @@ function newDraft(kind: PresetKind, preset?: Camera | Film): PresetDraft {
     key: `${kind}:${preset?.id ?? 'new'}`, kind, id: preset?.id, brand,
     name: preset ? ('model' in preset ? preset.model : preset.name) : '',
     lens: preset && 'lens' in preset ? preset.lens : '',
+    ...(preset && 'model' in preset ? { autoExposure: preset.autoExposure === true, apertureSpec: preset.apertureSpec ?? '', shutterSpec: preset.shutterSpec ?? '' } : {}),
     iso: preset && 'iso' in preset ? preset.iso : null,
     logoId: preset?.logoId, searchTerm: defaultLogoSearch(brand), searchEdited: false, dirty: false,
   };
+}
+
+// 기본값(꺼짐·빈 값)은 키를 뺀다. 자동 노출을 꺼도 입력한 스펙은 남겨 다시 켜면 그대로 보인다
+function cameraExposure(draft: PresetDraft): Pick<Camera, 'autoExposure' | 'apertureSpec' | 'shutterSpec'> {
+  const apertureSpec = draft.apertureSpec?.trim() ?? ''; const shutterSpec = draft.shutterSpec?.trim() ?? '';
+  return { ...(draft.autoExposure ? { autoExposure: true } : {}), ...(apertureSpec ? { apertureSpec } : {}), ...(shutterSpec ? { shutterSpec } : {}) };
 }
 
 export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChange }: Props) {
@@ -95,7 +102,7 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
     try {
       const id = draft.id ?? crypto.randomUUID();
       let cleanupFailed: boolean;
-      if (draft.kind === 'camera') ({ cleanupFailed } = await savePreset('cameras', { id, brand, model: name, lens: draft.lens.trim(), logoId: draft.logoId }, draft.pendingLogo));
+      if (draft.kind === 'camera') ({ cleanupFailed } = await savePreset('cameras', { id, brand, model: name, lens: draft.lens.trim(), logoId: draft.logoId, ...cameraExposure(draft) }, draft.pendingLogo));
       else {
         const iso = draft.iso;
         if (iso === null || !Number.isInteger(iso) || iso < 1 || iso > 1000000) throw new Error('ISO는 1 이상의 정수로 입력해 주세요.');
@@ -213,7 +220,7 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
     <Drawer className="preset-drawer" isOpen={drawerOpen} onOpenChange={changeDrawerOpen} label={drawerTitle} side="end" width={420} hasScrim purpose={dirty ? 'form' : 'info'}>
       <Layout defaultHasDividers={false}
         header={<DrawerHeader title={drawerTitle} onOpenChange={changeDrawerOpen} hasDivider={false} />}
-        content={<LayoutContent label="프리셋 입력">{draft && <PresetForm draft={draft} selectedLogo={selectedLogo} candidates={candidates} appliedSearch={appliedSearch} hasMore={Boolean(continuation)} error={formError} working={working} isActive={drawerOpen} onChange={changeDraft} onInputEdited={inputEdited} onSearch={() => { void search(); }} onMore={() => { void moreLogos(); }} onChooseLogo={(candidate) => { void selectLogo(candidate); }} onUploadLogo={(file) => { void selectUploadedLogo(file); }} onSave={(event) => { void save(event); }} />}</LayoutContent>}
+        content={<LayoutContent label="프리셋 입력">{draft && <PresetForm draft={draft} selectedLogo={selectedLogo} candidates={candidates} appliedSearch={appliedSearch} hasMore={Boolean(continuation)} error={formError} working={working} isActive={drawerOpen} exposureAvailable={cameraExposureAvailable()} onChange={changeDraft} onInputEdited={inputEdited} onSearch={() => { void search(); }} onMore={() => { void moreLogos(); }} onChooseLogo={(candidate) => { void selectLogo(candidate); }} onUploadLogo={(file) => { void selectUploadedLogo(file); }} onSave={(event) => { void save(event); }} />}</LayoutContent>}
         footer={<LayoutFooter hasDivider={false}><HStack className="form-actions"><ActionButton label="취소" variant="ghost" isDisabled={working} onClick={clearForm} /><ActionButton label={working ? '저장 중...' : '프리셋 저장'} type="submit" form="preset-drawer-form" variant="primary" isDisabled={working} /></HStack></LayoutFooter>}
       />
     </Drawer>

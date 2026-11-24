@@ -3,6 +3,7 @@
 import { AdjustmentsHorizontalIcon, ArrowUturnLeftIcon, ArrowUturnRightIcon, ArrowsRightLeftIcon } from '@heroicons/react/24/outline';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Banner } from '@astryxdesign/core/Banner';
+import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import type { ISODateString } from '@astryxdesign/core/Calendar';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
@@ -45,7 +46,7 @@ import { loadLogo } from '@/lib/logo';
 import type { PresetData } from '@/lib/models';
 import { clearLogoCache, readPresets, selectedLogoOrThrow } from '@/lib/presets-repo';
 import { createPreviewThumbnail } from '@/lib/preview-thumbnail';
-import { changeCaptionLayout, deriveSlots, type FrameSlots, type LogoOverride, type SlotOverrides, type TextSlot } from '@/lib/slots';
+import { changeCaptionLayout, deriveSlots, isDefaultExposureSpec, parseExposureSpec, type ExposureSpecChoice, type FrameSlots, type LogoOverride, type SlotOverrides, type TextSlot } from '@/lib/slots';
 import { createClient } from '@/lib/supabase/browser';
 import { abortPendingUploads, enableUploads } from '@/lib/storage';
 import { changePhotoTransform, DEFAULT_TRANSFORM, rotateLeft, rotateRight, toggleFlipX, transformCss, transformedSize, transformKey, type PhotoTransform } from '@/lib/transform';
@@ -358,6 +359,15 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
   function resetSlot(key: TextSlot | 'logo') {
     setOverrides((previous) => { const next = { ...previous }; delete next[key]; return next; });
   }
+  // 자동 노출 카메라의 스펙 체크 — 둘 다 켬(기본값)이면 overrides에서 키를 뺀다
+  function setExposureSpec(key: keyof ExposureSpecChoice, value: boolean) {
+    setOverrides((previous) => {
+      const spec = { ...parseExposureSpec(previous.exposureSpec), [key]: value };
+      const next = { ...previous };
+      if (isDefaultExposureSpec(spec)) delete next.exposureSpec; else next.exposureSpec = spec;
+      return next;
+    });
+  }
   function setLogo(logo: LogoOverride | undefined) {
     setOverrides((previous) => { const next = { ...previous }; if (logo) next.logo = logo; else delete next.logo; return next; });
   }
@@ -470,7 +480,13 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
             <FloatingField hasValue={cameraId !== 'none'}><Selector size="lg" label="카메라" isDisabled={presetsLoading} isLoading={presetsLoading} value={cameraId} onChange={setCameraId} options={[{ value: 'none', label: '선택 안 함' }, ...presets.cameras.map((item) => ({ value: item.id, label: `${item.brand} ${item.model}` }))]} /></FloatingField>
             <FloatingField hasValue={filmId !== 'none'}><Selector size="lg" label="필름" isDisabled={presetsLoading} isLoading={presetsLoading} value={filmId} onChange={chooseFilm} options={[{ value: 'none', label: '선택 안 함' }, ...presets.films.map((item) => ({ value: item.id, label: `${item.brand} ${item.name} · ISO ${item.iso}` }))]} /></FloatingField>
             <FloatingField hasValue={Boolean(iso)}><TextInput size="lg" label="ISO" value={iso} onChange={setIso} inputMode="numeric" placeholder="예: 100" /></FloatingField>
-            <Grid className="form-row"><FloatingField hasValue={Boolean(aperture)}><TextInput size="lg" label="조리개" value={aperture} onChange={setAperture} placeholder="예: F5.6" /></FloatingField><FloatingField hasValue={Boolean(shutter)}><TextInput size="lg" label="셔터" value={shutter} onChange={setShutter} placeholder="예: 1/500" /></FloatingField></Grid>
+            {camera?.autoExposure
+              ? <Grid className="form-row exposure-spec-row">{(['aperture', 'shutter'] as const).map((key) => {
+                  // 프리셋 스펙이 비면 체크를 끈 채 비활성
+                  const hasSpec = Boolean((key === 'aperture' ? camera.apertureSpec : camera.shutterSpec)?.trim());
+                  return <CheckboxInput key={key} label={key === 'aperture' ? '조리개 스펙' : '셔터 스펙'} value={hasSpec && parseExposureSpec(overrides.exposureSpec)[key]} isDisabled={!hasSpec} disabledMessage="프리셋에 스펙이 없습니다" onChange={(value) => setExposureSpec(key, value)} />;
+                })}</Grid>
+              : <Grid className="form-row"><FloatingField hasValue={Boolean(aperture)}><TextInput size="lg" label="조리개" value={aperture} onChange={setAperture} placeholder="예: F5.6" /></FloatingField><FloatingField hasValue={Boolean(shutter)}><TextInput size="lg" label="셔터" value={shutter} onChange={setShutter} placeholder="예: 1/500" /></FloatingField></Grid>}
             <FloatingField hasValue={Boolean(photographer)}><TextInput size="lg" label="촬영자 이름" value={photographer} onChange={setPhotographer} /></FloatingField>
           </FormLayout>
         </VStack>
