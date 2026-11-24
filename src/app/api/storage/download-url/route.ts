@@ -26,7 +26,9 @@ export async function POST(request: Request) {
   try {
     urls = await Promise.all(keys.map(async (key) => ({
       key,
-      url: await getSignedUrl(getR2Client(), new GetObjectCommand({ Bucket: getR2Bucket(), Key: key, ResponseContentDisposition: disposition }), { expiresIn: DOWNLOAD_EXPIRES_IN }),
+      url: await getSignedUrl(getR2Client(), new GetObjectCommand({ Bucket: getR2Bucket(), Key: key, ResponseContentDisposition: disposition,
+        // 표시용(파일명 없음)은 같은 서명 URL을 재사용할 때 브라우저 캐시에서 바로 뜨게 한다. 키는 저장마다 바뀌어 immutable이 안전하다.
+        ResponseCacheControl: disposition ? undefined : `private, max-age=${DOWNLOAD_EXPIRES_IN}, immutable` }), { expiresIn: DOWNLOAD_EXPIRES_IN }),
     })));
   } catch { return NextResponse.json({ error: 'Storage unavailable' }, { status: 500, headers }); }
   return NextResponse.json({ urls, expiresIn: DOWNLOAD_EXPIRES_IN }, { headers });

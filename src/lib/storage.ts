@@ -72,6 +72,21 @@ export function requestDownloadUrls(keys: string[], filename?: string): Promise<
   return post<DownloadUrls>('/api/storage/download-url', { keys, filename });
 }
 
+// 화면 표시용 서명 URL을 만료 전까지 재사용한다 — 같은 URL이어야 브라우저 캐시가 맞아 다시 열 때 재다운로드하지 않는다.
+// 객체 키는 다시 저장하면 바뀌므로(이전 객체는 삭제) 키 단위 캐시가 낡은 이미지를 보여 주지 않는다.
+const DISPLAY_URL_MARGIN_MS = 5 * 60 * 1000;
+const displayUrls = new Map<string, { url: string; expiresAt: number }>();
+export async function requestDisplayUrl(key: string, now: () => number = Date.now): Promise<string> {
+  const cached = displayUrls.get(key);
+  if (cached && cached.expiresAt > now()) return cached.url;
+  const { urls, expiresIn } = await requestDownloadUrls([key]);
+  const url = urls.find((entry) => entry.key === key)?.url;
+  if (!url) throw new Error('이미지 주소가 없습니다.');
+  displayUrls.set(key, { url, expiresAt: now() + expiresIn * 1000 - DISPLAY_URL_MARGIN_MS });
+  return url;
+}
+export function clearDisplayUrls(): void { displayUrls.clear(); }
+
 export async function deleteObjects(keys: string[]): Promise<void> {
   await post<{ deleted: boolean }>('/api/storage/delete', { keys });
 }

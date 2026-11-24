@@ -9,7 +9,7 @@ import { ActionButton } from '@/components/ActionButton';
 import { albumPhotoLabel, type AlbumItem } from '@/lib/album-gallery';
 import { publicColumnAvailable } from '@/lib/album-visibility';
 import { describeError } from '@/lib/errors';
-import { requestDownloadUrls } from '@/lib/storage';
+import { requestDisplayUrl } from '@/lib/storage';
 
 interface Props {
   item: AlbumItem;
@@ -39,9 +39,7 @@ export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, onC
 
   useEffect(() => {
     let cancelled = false;
-    requestDownloadUrls([item.rendered_key]).then(({ urls }) => {
-      const url = urls.find((entry) => entry.key === item.rendered_key)?.url;
-      if (!url) throw new Error('이미지 주소가 없습니다.');
+    requestDisplayUrl(item.rendered_key).then((url) => {
       if (!cancelled) setRenderedUrl(url);
     }).catch(() => { if (!cancelled) setImageError('완성본을 불러오지 못했습니다.'); });
     return () => { cancelled = true; };
