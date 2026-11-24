@@ -5,7 +5,7 @@ import { disablePublicColumn, isMissingPublicColumn, publicColumnAvailable, retr
 import { parseCaptionLayout } from '@/lib/caption-presets';
 import { deleteObjectBatches } from '@/lib/storage-objects';
 import { requestDownloadUrls } from '@/lib/storage';
-import { exposureSpecKey, type FrameSlots } from '@/lib/slots';
+import { exposureSpecKey, type FrameSlots, type SlotOverrides } from '@/lib/slots';
 import { isDefaultTransform, parsePhotoTransform, transformKey, type PhotoTransform } from '@/lib/transform';
 import { createClient } from '@/lib/supabase/browser';
 
@@ -23,9 +23,16 @@ export interface AlbumItem {
   /** 게스트 공개 여부(칸이 없는 DB에서는 true) */
   is_public: boolean;
   taken_on?: string | null;
+  /** 목록보기 표시용(0001부터 있는 칸) */
+  camera_id?: string | null;
+  film_id?: string | null;
+  iso?: string;
+  aperture?: string;
+  shutter?: string;
+  slot_overrides?: SlotOverrides | null;
 }
 
-const BASE_ALBUM_COLUMNS = 'id,updated_at,taken_on,original_key,rendered_key,thumbnail_key,thumbnail_width,thumbnail_height,original_filename';
+const BASE_ALBUM_COLUMNS = 'id,updated_at,taken_on,original_key,rendered_key,thumbnail_key,thumbnail_width,thumbnail_height,original_filename,camera_id,film_id,iso,aperture,shutter,slot_overrides';
 // 0003·0004 미적용 DB에서는 없는 칸을 빼고 읽는다
 function albumColumns(): string {
   return `${BASE_ALBUM_COLUMNS}${publicColumnAvailable() ? ',is_public' : ''}${placeholderColumnAvailable() ? ',placeholder' : ''}`;

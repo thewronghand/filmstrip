@@ -224,3 +224,19 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .batch-status li span:last-child { flex: none; }
 .batch-status li span.batch-photo-name { white-space: normal; overflow-wrap: anywhere; }
 .batch-status li span.batch-error { display: block; white-space: normal; }
+/* 앨범 보기 전환·목록보기 */
+.album-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.album-view-toggle { margin-left: auto; }
+/* 선택 툴바가 나타날 때 표가 밀려 잘못된 행을 누르지 않도록 자리를 미리 잡아 둔다 */
+.album-selection { min-height: 44px; margin-bottom: 12px; }
+.album-list { min-width: 0; overflow-x: auto; }
+.album-list-thumbnail { position: relative; display: block; width: 48px; height: 48px; padding: 0; overflow: hidden; border: 0; background: var(--color-background-muted); cursor: pointer; }
+.album-list-thumbnail:disabled, .album-list-name:disabled { cursor: default; }
+.album-list-placeholder { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(6px); transform: scale(1.08); }
+.album-list-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.album-list-name { display: block; max-width: 100%; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.album-list-name:not(:disabled):hover { text-decoration: underline; }
+.album-list-name:focus-visible { outline: 2px solid var(--color-text-primary); outline-offset: 2px; }
+.album-list-private { display: inline-flex; align-items: center; }
+.album-list-private svg { width: 16px; height: 16px; }
+.album-list-empty { margin: 0; padding: 16px 0; color: var(--color-text-secondary); }

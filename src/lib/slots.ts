@@ -67,15 +67,22 @@ export function changeCaptionLayout(overrides: SlotOverrides, layout: CaptionLay
   return next;
 }
 
-export function deriveSlots(input: FrameInputs, overrides: SlotOverrides = {}): FrameSlots {
+/** 띠의 촬영 설정 문자열(`ISO100 F5.6 1/500s` 또는 자동 노출 표기). 목록보기도 같은 규칙을 쓴다. */
+export function exposureSettingsText(input: Pick<FrameInputs, 'iso' | 'aperture' | 'shutter' | 'camera'>, exposureSpec?: ExposureSpecChoice): string {
   const iso = clean(input.iso);
   const aperture = clean(input.aperture);
   const shutter = clean(input.shutter);
   const normalizedIso = iso ? formatIso(iso) : '';
   // 자동 노출 카메라면 사진에 남은 조리개·셔터 입력값은 띠에 쓰지 않는다(값 자체는 지우지 않음)
-  const settings = input.camera?.autoExposure
-    ? autoExposureSettings(normalizedIso, input.camera, overrides.exposureSpec)
+  return input.camera?.autoExposure
+    ? autoExposureSettings(normalizedIso, input.camera, exposureSpec)
     : [normalizedIso, aperture ? formatAperture(aperture) : '', shutter ? formatShutter(shutter) : ''].filter(Boolean).join(' ');
+}
+
+export function deriveSlots(input: FrameInputs, overrides: SlotOverrides = {}): FrameSlots {
+  const iso = clean(input.iso);
+  const normalizedIso = iso ? formatIso(iso) : '';
+  const settings = exposureSettingsText(input, overrides.exposureSpec);
   const photographer = clean(input.photographer);
   const date = clean(input.date).replaceAll('-', '.');
   const preset = CAPTION_LAYOUT_PRESETS[parseCaptionLayout(overrides.layout)];

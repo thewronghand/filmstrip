@@ -1,25 +1,31 @@
 'use client';
 
-import { ArrowDownTrayIcon, ArrowUpRightIcon, LockClosedIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { ArrowDownTrayIcon, ArrowUpRightIcon, ListBulletIcon, LockClosedIcon, PlusIcon, Squares2X2Icon, TrashIcon } from '@heroicons/react/24/outline';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Spinner } from '@astryxdesign/core/Spinner';
+import { TableSelectionToolbar } from '@astryxdesign/core/Table';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { ActionButton } from '@/components/ActionButton';
 import { AlbumDetail } from '@/components/AlbumDetail';
+import { AlbumList } from '@/components/AlbumList';
 import { CollageGrid } from '@/components/CollageGrid';
 import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type AlbumPages, type AlbumPagesAction, type PreparedShare, updateAlbumPhotoPublic } from '@/lib/album-gallery';
+import { bulkDeleteFailureMessage, bulkDownloadNames, deleteSequentially, pruneSelection, readAlbumViewMode, writeAlbumViewMode, type AlbumViewMode } from '@/lib/album-list';
 import { backfillAlbumPlaceholder } from '@/lib/album-placeholder';
+import { createFileOutput } from '@/lib/batch-export';
 import { describeError } from '@/lib/errors';
 import { albumPageLayoutPhotos, CREATE_TILE_ID } from '@/lib/layouts/collage';
 import type { LayoutPhoto } from '@/lib/layouts/types';
+import type { Camera, Film } from '@/lib/models';
 import { requestDownloadUrls } from '@/lib/storage';
 
 export interface AlbumGridChange extends AlbumChange { afterId?: string; beforeId?: string }
-interface Props { disabled: boolean; createDisabled: boolean; changes: AlbumGridChange[]; onChangeHandled: (sequence: number) => void; onCreate: () => void; onOpen: (item: AlbumItem, thumbnailUrl?: string) => Promise<void>; onDeleted: (id: string) => void }
+interface Props { disabled: boolean; createDisabled: boolean; changes: AlbumGridChange[]; onChangeHandled: (sequence: number) => void; onCreate: () => void; onOpen: (item: AlbumItem, thumbnailUrl?: string) => Promise<void>; onDeleted: (id: string) => void; cameras: readonly Camera[]; films: readonly Film[] }
 
 // 저장 알림은 한 장당 한 건만 보내고, 이미 저장된 같은 묶음의 이웃으로 자리를 정한다.
 export function albumSaveChange(photos: readonly { id: string }[], saved: ReadonlyMap<string, { id: string }>, photoId: string, id: string, kind: 'insert' | 'update', sequence: number): AlbumGridChange {
@@ -91,7 +97,7 @@ function AlbumPageGrid({ page, first, renderPhoto }: { page: AlbumPage; first: b
   return <CollageGrid pages={photos} renderPhoto={renderPhoto} />;
 }
 
-export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, onCreate, onOpen, onDeleted }: Props) {
+export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, onCreate, onOpen, onDeleted, cameras, films }: Props) {
   const [album, dispatch] = useReducer(reduceOrderedAlbumPages, initialAlbumPages);
   const [moreLoading, setMoreLoading] = useState(false);
   const [urls, setUrls] = useState<Record<string, string>>({});
@@ -102,6 +108,11 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
   const [detailId, setDetailId] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedShare | null>(null);
   const [sharing, setSharing] = useState(false);
+  // 목록보기 — 소유자 화면에서만, 마지막 선택을 기억한다(이 컴포넌트는 로그인 확인 뒤 브라우저에서만 그려진다)
+  const [view, setView] = useState<AlbumViewMode>(readAlbumViewMode);
+  const [rawSelected, setSelected] = useState<Set<string>>(() => new Set());
+  const [bulkDeleteIds, setBulkDeleteIds] = useState<string[] | null>(null);
+  const [bulkDeleteDone, setBulkDeleteDone] = useState(0);
   const retries = useRef(new Map<string, number>());
   const activeKeys = useRef(new Set<string>());
   const signedUrls = useRef<Record<string, string>>({});
@@ -115,6 +126,9 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
   const scrollAnchor = useRef<{ id: string; top: number } | null>(null);
   const items = useMemo(() => album.pages.flatMap((page) => page.items), [album.pages]);
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
+  // 앨범에서 사라진 사진(삭제·다른 변경)은 선택에서 뺀 값으로 쓴다
+  const selected = useMemo(() => pruneSelection(rawSelected, items.map((item) => item.id)), [items, rawSelected]);
+  const selectedItems = useMemo(() => items.filter((item) => selected.has(item.id)), [items, selected]);
   const nextChange = changes[0];
 
   useLayoutEffect(() => {
@@ -170,90 +184,158 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
     const needed = thumbnailKeysToRequest(keys.filter((key) => activeKeys.current.has(key)), signedUrls.current, pendingKeys.current, renew);
     for (const key of needed) pendingKeys.current.add(key);
     try {
-      for (let i = 0; i < needed.length; i += 100) {
-        const batch = needed.slice(i, i + 100);
-        const response = await requestDownloadUrls(batch);
-        if (response.urls.length !== batch.length || new Set(response.urls.map((entry) => entry.key)).size !== batch.length || response.urls.some((entry) => !batch.includes(entry.key))) throw new Error('앨범 이미지 주소를 확인할 수 없습니다.');
-        for (const entry of response.urls) {
-          if (!activeKeys.current.has(entry.key)) continue;
-          signedUrls.current[entry.key] = retry ? `${entry.url}${entry.url.includes('#') ? '&' : '#'}retry=${retry}` : entry.url;
+        for (let i = 0; i < needed.length; i += 100) {
+          const batch = needed.slice(i, i + 100);
+          const response = await requestDownloadUrls(batch);
+          if (response.urls.length !== batch.length || new Set(response.urls.map((entry) => entry.key)).size !== batch.length || response.urls.some((entry) => !batch.includes(entry.key))) throw new Error('앨범 이미지 주소를 확인할 수 없습니다.');
+          for (const entry of response.urls) {
+            if (!activeKeys.current.has(entry.key)) continue;
+            signedUrls.current[entry.key] = retry ? `${entry.url}${entry.url.includes('#') ? '&' : '#'}retry=${retry}` : entry.url;
+          }
+          if (mounted.current) setUrls({ ...signedUrls.current });
         }
-        if (mounted.current) setUrls({ ...signedUrls.current });
-      }
-    } catch (failure) { if (mounted.current) setError(describeError(failure, '앨범 이미지를 불러오지 못했습니다.')); }
-    finally { for (const key of needed) pendingKeys.current.delete(key); }
-  }, []);
-  useEffect(() => {
-    activeKeys.current = new Set(items.map((item) => item.thumbnail_key));
-    for (const key of Object.keys(signedUrls.current)) if (!activeKeys.current.has(key)) delete signedUrls.current[key];
-    void requestThumbnails([...activeKeys.current]);
-  }, [items, requestThumbnails]);
-  useEffect(() => {
-    const timer = window.setInterval(() => { void requestThumbnails([...activeKeys.current], true); }, THUMBNAIL_RENEW_MS);
-    return () => window.clearInterval(timer);
-  }, [requestThumbnails]);
-
-  function retryImage(key: string) {
-    const count = retries.current.get(key) ?? 0;
-    if (count >= 2) { setError('앨범 이미지를 불러오지 못했습니다.'); return; }
-    retries.current.set(key, count + 1);
-    // 같은 초에 발급된 주소가 같아도 이미지가 다시 로드되도록 한다.
-    void requestThumbnails([key], true, count + 1);
-  }
-  function clearPrepared() { window.clearTimeout(shareTimer.current); setPrepared(null); }
-  async function more() {
-    if (moreLoading || disabled || changes.length || actionBusy || sharing) return;
-    const generation = moreGeneration.current;
-    setMoreLoading(true); setError('');
-    try {
-      const page = await readAlbumPage(album.offset);
-      if (mounted.current && generation === moreGeneration.current) dispatch({ type: 'more', items: page });
-    } catch (failure) { if (mounted.current && generation === moreGeneration.current) setError(describeError(failure, '앨범을 더 불러오지 못했습니다.')); }
-    finally { if (mounted.current) setMoreLoading(false); }
-  }
-  async function runAction(label: string, action: () => Promise<unknown>) {
-    setActionBusy(true); setActionLabel(label); setError('');
-    try { await action(); } catch (failure) { if (mounted.current) setError(describeError(failure, '앨범 작업을 완료하지 못했습니다.')); }
-    finally { if (mounted.current) setActionBusy(false); }
-  }
-  async function prepareExport(item: AlbumItem) {
-    clearPrepared();
-    const controller = new AbortController();
-    exportController.current = controller;
-    await runAction('이미지 불러오는 중...', async () => {
-      const result = await prepareAlbumExport(item, controller.signal);
-      if (!mounted.current || controller.signal.aborted || result.kind !== 'share') return;
-      setPrepared(result);
-      shareTimer.current = window.setTimeout(() => setPrepared(null), SHARE_READY_MS);
-    });
-    if (exportController.current === controller) exportController.current = null;
-  }
-  function shareNow() {
-    if (!prepared || sharing) return;
-    let result: Promise<'shared' | 'downloaded' | 'cancelled'>;
-    try { result = sharePreparedPhoto(prepared); }
-    catch (failure) { setError(describeError(failure, '이미지를 내보내지 못했습니다.')); clearPrepared(); return; }
-    setSharing(true);
-    void result.catch((failure) => { if (mounted.current) setError(describeError(failure, '이미지를 내보내지 못했습니다.')); })
-      .finally(() => { if (mounted.current) { clearPrepared(); setSharing(false); } });
-  }
-  async function remove() {
-    if (!deleteTarget || actionBusy) return;
-    const id = deleteTarget.id;
-    setActionBusy(true); setError('');
-    try {
-      await deleteAlbumPhoto(id);
-      deletedIds.current.add(id); rememberScroll(id); dispatch({ type: 'deleted', id });
-      if (prepared?.photoId === id) clearPrepared();
-      setDetailId((current) => current === id ? null : current);
-      setDeleteTarget(null); onDeleted(id);
-    } catch (failure) { setDeleteTarget(null); setError(describeError(failure, '앨범 사진을 삭제하지 못했습니다.')); }
-    finally { setActionBusy(false); }
+      } catch (failure) { if (mounted.current) setError(describeError(failure, '앨범 이미지를 불러오지 못했습니다.')); }
+      finally { for (const key of needed) pendingKeys.current.delete(key); }
+    }, []);
+    useEffect(() => {
+      activeKeys.current = new Set(items.map((item) => item.thumbnail_key));
+      for (const key of Object.keys(signedUrls.current)) if (!activeKeys.current.has(key)) delete signedUrls.current[key];
+      void requestThumbnails([...activeKeys.current]);
+    }, [items, requestThumbnails]);
+    useEffect(() => {
+      const timer = window.setInterval(() => { void requestThumbnails([...activeKeys.current], true); }, THUMBNAIL_RENEW_MS);
+      return () => window.clearInterval(timer);
+    }, [requestThumbnails]);
+  
+    function retryImage(key: string) {
+      const count = retries.current.get(key) ?? 0;
+      if (count >= 2) { setError('앨범 이미지를 불러오지 못했습니다.'); return; }
+      retries.current.set(key, count + 1);
+      // 같은 초에 발급된 주소가 같아도 이미지가 다시 로드되도록 한다.
+      void requestThumbnails([key], true, count + 1);
+    }
+    function clearPrepared() { window.clearTimeout(shareTimer.current); setPrepared(null); }
+    async function more() {
+      if (moreLoading || disabled || changes.length || actionBusy || sharing) return;
+      const generation = moreGeneration.current;
+      setMoreLoading(true); setError('');
+      try {
+        const page = await readAlbumPage(album.offset);
+        if (mounted.current && generation === moreGeneration.current) dispatch({ type: 'more', items: page });
+      } catch (failure) { if (mounted.current && generation === moreGeneration.current) setError(describeError(failure, '앨범을 더 불러오지 못했습니다.')); }
+      finally { if (mounted.current) setMoreLoading(false); }
+    }
+    async function runAction(label: string, action: () => Promise<unknown>) {
+      setActionBusy(true); setActionLabel(label); setError('');
+      try { await action(); } catch (failure) { if (mounted.current) setError(describeError(failure, '앨범 작업을 완료하지 못했습니다.')); }
+      finally { if (mounted.current) setActionBusy(false); }
+    }
+    async function prepareExport(item: AlbumItem) {
+      clearPrepared();
+      const controller = new AbortController();
+      exportController.current = controller;
+      await runAction('이미지 불러오는 중...', async () => {
+        const result = await prepareAlbumExport(item, controller.signal);
+        if (!mounted.current || controller.signal.aborted || result.kind !== 'share') return;
+        setPrepared(result);
+        shareTimer.current = window.setTimeout(() => setPrepared(null), SHARE_READY_MS);
+      });
+      if (exportController.current === controller) exportController.current = null;
+    }
+    function shareNow() {
+      if (!prepared || sharing) return;
+      let result: Promise<'shared' | 'downloaded' | 'cancelled'>;
+      try { result = sharePreparedPhoto(prepared); }
+      catch (failure) { setError(describeError(failure, '이미지를 내보내지 못했습니다.')); clearPrepared(); return; }
+      setSharing(true);
+      void result.catch((failure) => { if (mounted.current) setError(describeError(failure, '이미지를 내보내지 못했습니다.')); })
+        .finally(() => { if (mounted.current) { clearPrepared(); setSharing(false); } });
+    }
+    async function remove() {
+      if (!deleteTarget || actionBusy) return;
+      const id = deleteTarget.id;
+      setActionBusy(true); setError('');
+      try {
+        await deleteAlbumPhoto(id);
+        deletedIds.current.add(id); rememberScroll(id); dispatch({ type: 'deleted', id });
+        if (prepared?.photoId === id) clearPrepared();
+        setDetailId((current) => current === id ? null : current);
+        setDeleteTarget(null); onDeleted(id);
+      } catch (failure) { setDeleteTarget(null); setError(describeError(failure, '앨범 사진을 삭제하지 못했습니다.')); }
+      finally { setActionBusy(false); }
+    }
+  
+    function changeView(value: string) {
+      const mode: AlbumViewMode = value === 'list' ? 'list' : 'grid';
+      setView(mode); writeAlbumViewMode(mode); setSelected(new Set());
+    }
+    async function downloadSelected() {
+      const targets = selectedItems;
+      if (!targets.length || actionBusy || sharing) return;
+      // 1장은 단건 내보내기와 같은 경로(폰이면 공유)
+      if (targets.length === 1) { await prepareExport(targets[0]); return; }
+      clearPrepared();
+      const controller = new AbortController();
+      exportController.current = controller;
+      const total = targets.length;
+      await runAction(`다운로드 중 (0/${total})`, async () => {
+        const names = bulkDownloadNames(targets);
+        const output = await createFileOutput(total, () => mounted.current && !controller.signal.aborted);
+        try {
+          const urlByKey = new Map<string, string>();
+          for (let i = 0; i < total; i += 100) {
+            const { urls: entries } = await requestDownloadUrls(targets.slice(i, i + 100).map((item) => item.rendered_key));
+            for (const entry of entries) urlByKey.set(entry.key, entry.url);
+          }
+          for (const [index, item] of targets.entries()) {
+            try {
+              const url = urlByKey.get(item.rendered_key);
+              if (!url) throw new Error('이미지 주소를 불러오지 못했습니다.');
+              const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
+              if (!response.ok) throw new Error('이미지를 불러오지 못했습니다.');
+              await output.add(names[index], await response.blob());
+            } catch (failure) {
+              if (controller.signal.aborted) throw failure;
+              throw new Error(`${total}장 중 ${index + 1}번째 사진을 받지 못해 다운로드를 멈췄습니다.`);
+            }
+            if (mounted.current) setActionLabel(`다운로드 중 (${index + 1}/${total})`);
+          }
+          await output.finish(() => { if (mounted.current) setActionLabel('압축 중...'); });
+        } finally { output.dispose(); }
+      });
+      if (exportController.current === controller) exportController.current = null;
+    }
+    async function removeSelected() {
+      if (!bulkDeleteIds || actionBusy) return;
+      const ids = bulkDeleteIds;
+      setActionBusy(true); setError(''); setBulkDeleteDone(0);
+      // 콜백이 예외를 던져도 확인창이 잠기지 않게 finally로 busy를 푼다
+      let result: Awaited<ReturnType<typeof deleteSequentially>> | null = null;
+      try {
+      result = await deleteSequentially(ids, deleteAlbumPhoto, {
+        isActive: () => mounted.current,
+        onProgress: (done) => { if (mounted.current) setBulkDeleteDone(done); },
+        onDeleted: (id) => {
+          if (!mounted.current) return;
+          deletedIds.current.add(id); rememberScroll(id); dispatch({ type: 'deleted', id });
+          setPrepared((current) => current?.photoId === id ? null : current);
+          setDetailId((current) => current === id ? null : current);
+          setSelected((current) => { const next = new Set(current); next.delete(id); return next; });
+          onDeleted(id);
+        },
+      });
+    } finally {
+      if (mounted.current) { setActionBusy(false); setBulkDeleteIds(null); }
+    }
+    if (!mounted.current || !result) return;
+    // 실패한 장은 선택에 남는다
+    const message = bulkDeleteFailureMessage(ids.length, result.failed.length);
+    if (message) setError(message);
   }
 
   const detail = detailId ? byId.get(detailId) : undefined;
-  const transfer = (actionBusy && !deleteTarget || prepared) && <div role="status" aria-live="polite">
-    {actionBusy && !deleteTarget ? <Spinner label={actionLabel} /> : prepared && <div className="album-share-ready"><span>{sharing ? '공유 중...' : '사진을 공유할 준비가 됐습니다.'}</span><ActionButton label="공유" variant="primary" isDisabled={sharing} onClick={shareNow} /><ActionButton label="취소" isDisabled={sharing} onClick={clearPrepared} /></div>}
+  const transfer = (actionBusy && !deleteTarget && !bulkDeleteIds || prepared) && <div role="status" aria-live="polite">
+    {actionBusy && !deleteTarget && !bulkDeleteIds ? <Spinner label={actionLabel} /> : prepared && <div className="album-share-ready"><span>{sharing ? '공유 중...' : '사진을 공유할 준비가 됐습니다.'}</span><ActionButton label="공유" variant="primary" isDisabled={sharing} onClick={shareNow} /><ActionButton label="취소" isDisabled={sharing} onClick={clearPrepared} /></div>}
   </div>;
   const actionsDisabled = disabled || moreLoading || actionBusy || sharing;
   async function changePublic(id: string, isPublic: boolean) {
@@ -270,13 +352,36 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
     if (!item) return null;
     return <Tile item={item} url={urls[item.thumbnail_key]} disabled={actionsDisabled} onView={() => { if (prepared && prepared.photoId !== item.id) clearPrepared(); setError(''); setDetailId(item.id); }} onOpen={() => editItem(item)} onExport={() => { void prepareExport(item); }} onDelete={() => setDeleteTarget(item)} onImageError={() => retryImage(item.thumbnail_key)} onImageLoad={(image) => { retries.current.delete(item.thumbnail_key); backfillAlbumPlaceholder(item, image); }} />;
   }
+  const listDisabled = actionsDisabled || Boolean(bulkDeleteIds);
+  const selectedCount = selectedItems.length;
   return <section ref={section} className="album-section" aria-label="앨범">
+    <div className="album-toolbar">
+      {view === 'list' && <ActionButton label="새로 만들기" icon={<Icon icon={PlusIcon} />} isDisabled={createDisabled || moreLoading || actionBusy || sharing} onClick={onCreate} />}
+      <span className="album-view-toggle"><SegmentedControl label="보기 방식" size="sm" value={view} isDisabled={actionBusy || sharing} onChange={changeView}>
+        <SegmentedControlItem value="grid" label="격자 보기" isLabelHidden icon={<Icon icon={Squares2X2Icon} />} />
+        <SegmentedControlItem value="list" label="목록 보기" isLabelHidden icon={<Icon icon={ListBulletIcon} />} />
+      </SegmentedControl></span>
+    </div>
     {error && <Banner status="error" title={error} container="section" />}
-    <div className="album-pages">{(album.pages.length ? album.pages : [{ id: -1, items: [] }]).map((page, index) => <AlbumPageGrid key={index === 0 ? 'first' : page.id} page={page} first={index === 0} renderPhoto={renderPhoto} />)}</div>
-    {moreLoading && <div className="album-more-skeleton"><CollageGrid pages={morePlaceholders} renderPhoto={renderPlaceholder} /></div>}
+    {view === 'list' && <div className="album-selection"><TableSelectionToolbar label="선택한 사진" clearLabel="선택 해제" renderSelectionLabel={(count) => `${count}장 선택`}
+      selection={{ selectedKeys: selected, selectedCount, hasSelection: selectedCount > 0, clearSelection: () => setSelected(new Set()) }}
+      startContent={<>
+        <ActionButton label={`다운로드 ${selectedCount}장`} variant="ghost" isDisabled={listDisabled} onClick={() => { void downloadSelected(); }} />
+        <ActionButton label={`삭제 ${selectedCount}장`} variant="ghost" isDisabled={listDisabled} onClick={() => { setBulkDeleteDone(0); setBulkDeleteIds(selectedItems.map((item) => item.id)); }} />
+      </>} /></div>}
+    {view === 'grid'
+      ? <div className="album-pages">{(album.pages.length ? album.pages : [{ id: -1, items: [] }]).map((page, index) => <AlbumPageGrid key={index === 0 ? 'first' : page.id} page={page} first={index === 0} renderPhoto={renderPhoto} />)}</div>
+      : <AlbumList items={items} urls={urls} cameras={cameras} films={films} selected={selected} onSelectedChange={setSelected} disabled={listDisabled} loading={album.loading}
+        onView={(item) => { if (prepared && prepared.photoId !== item.id) clearPrepared(); setError(''); setDetailId(item.id); }}
+        onImageError={(item) => retryImage(item.thumbnail_key)}
+        onImageLoad={(item, image) => { retries.current.delete(item.thumbnail_key); backfillAlbumPlaceholder(item, image); }} />}
+    {view === 'grid' && moreLoading && <div className="album-more-skeleton"><CollageGrid pages={morePlaceholders} renderPhoto={renderPlaceholder} /></div>}
     {album.hasMore && <div className="album-more"><ActionButton label={moreLoading ? '불러오는 중...' : '더 보기'} isDisabled={moreLoading || disabled || Boolean(changes.length) || actionBusy || sharing} onClick={() => { void more(); }} /></div>}
     {!detail && transfer && <div className="album-transfer-progress">{transfer}</div>}
     {detail && <AlbumDetail key={`${detail.id}:${detail.rendered_key}`} item={detail} thumbnailUrl={urls[detail.thumbnail_key]} disabled={actionsDisabled} error={error} transfer={transfer} onClose={() => setDetailId(null)} onEdit={() => editItem(detail)} onExport={() => { void prepareExport(detail); }} onDelete={() => setDeleteTarget(detail)} onPublicChange={(value) => changePublic(detail.id, value)} />}
     <AlertDialog isOpen={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !actionBusy) setDeleteTarget(null); }} title="사진 삭제" description="앨범 사진과 원본, 완성본을 삭제할까요?" actionLabel="삭제" cancelLabel="취소" isActionLoading={actionBusy} onAction={() => { void remove(); }} />
+    <AlertDialog isOpen={Boolean(bulkDeleteIds)} onOpenChange={(open) => { if (!open && !actionBusy) setBulkDeleteIds(null); }} title="사진 삭제"
+      description={actionBusy ? `삭제 중 (${bulkDeleteDone}/${bulkDeleteIds?.length ?? 0})` : `${bulkDeleteIds?.length ?? 0}장을 삭제할까요? 되돌릴 수 없습니다.`}
+      actionLabel="삭제" cancelLabel="취소" isActionLoading={actionBusy} onAction={() => { void removeSelected(); }} />
   </section>;
 }
