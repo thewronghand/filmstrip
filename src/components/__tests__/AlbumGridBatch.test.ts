@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { albumSaveChange, reduceOrderedAlbumPages } from '@/components/AlbumGrid';
 import { initialAlbumPages, type AlbumItem } from '@/lib/album-gallery';
 
-const item = (id: string): AlbumItem => ({ id, updated_at: '2026-11-23', original_key: `original/${id}`, rendered_key: `rendered/${id}`, thumbnail_key: `thumbnail/${id}`, thumbnail_width: 100, thumbnail_height: 100, original_filename: `${id}.jpg`, placeholder: null });
+const item = (id: string): AlbumItem => ({ id, updated_at: '2026-11-23', original_key: `original/${id}`, rendered_key: `rendered/${id}`, thumbnail_key: `thumbnail/${id}`, thumbnail_width: 100, thumbnail_height: 100, original_filename: `${id}.jpg`, placeholder: null, is_public: true });
 
 describe('album batch notifications', () => {
   it('emits one change per completed upload and retains selection order after a partial retry', () => {

@@ -1,4 +1,4 @@
--- Supabase SQL Editor에 이 파일 전체를 붙여 넣어 실행한다.
+-- Supabase SQL Editor에 이 파일 전체를 붙여 넣어 실행한다. 0004 적용 후 이 파일을 다시 실행했다면 0004도 다시 실행한다(트리거 함수가 0003 것으로 돌아가므로).
 -- 0003 이후 0001을 다시 실행했다면 0003도 다시 실행한다(아래 트리거 함수가 0001 것으로 돌아가므로).
 alter table public.photos add column if not exists placeholder text;
 

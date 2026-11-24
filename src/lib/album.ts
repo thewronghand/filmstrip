@@ -1,6 +1,7 @@
 import { loadImage } from '@/lib/download';
 import { editorSnapshot } from '@/lib/album-gallery';
-import { createAlbumPlaceholder, disablePlaceholderColumn, isMissingPlaceholderColumn, placeholderColumnAvailable } from '@/lib/album-placeholder';
+import { createAlbumPlaceholder, placeholderColumnAvailable } from '@/lib/album-placeholder';
+import { publicColumnAvailable, retryWithoutMissingColumns } from '@/lib/album-visibility';
 import { parseCaptionLayout } from '@/lib/caption-presets';
 import { loadFrameFonts } from '@/lib/font';
 import { drawFrame } from '@/lib/frame';
@@ -43,6 +44,7 @@ interface PhotoRow {
   thumbnail_key: string;
   thumbnail_width: number;
   thumbnail_height: number;
+  is_public?: boolean;
 }
 
 export interface RenderedAlbumImages {
@@ -110,7 +112,7 @@ async function readPhoto(client: Client, id: string): Promise<PhotoRow | null> {
   return data as PhotoRow | null;
 }
 
-export async function loadAlbumPhoto(id: string): Promise<{ id: string; image: HTMLImageElement; original: Blob; name: string; inputs: AlbumInputs }> {
+export async function loadAlbumPhoto(id: string): Promise<{ id: string; image: HTMLImageElement; original: Blob; name: string; isPublic: boolean; inputs: AlbumInputs }> {
   const client = createClient();
   const photo = await readPhoto(client, id);
   if (!photo) throw new Error('앨범 사진을 찾을 수 없습니다.');
@@ -127,7 +129,7 @@ export async function loadAlbumPhoto(id: string): Promise<{ id: string; image: H
   const image = await loadImage(original);
   const extension = photo.original_mime === 'image/png' ? 'png' : photo.original_mime === 'image/webp' ? 'webp' : 'jpg';
   return {
-    id: photo.id, image, original, name: photo.original_filename || `photo-${photo.id}.${extension}`,
+    id: photo.id, image, original, name: photo.original_filename || `photo-${photo.id}.${extension}`, isPublic: photo.is_public ?? true,
     inputs: {
       date: photo.taken_on ?? '',
       cameraId: photo.camera_id && cameras.data.some((camera: { id: string }) => camera.id === photo.camera_id) ? photo.camera_id : 'none',
@@ -147,6 +149,8 @@ interface SaveAlbumPhoto {
   originalHeight: number;
   images: RenderedAlbumImages;
   inputs: AlbumInputs;
+  /** 게스트 공개 여부. 없으면 DB 값(새 사진은 기본 공개)을 그대로 둔다. */
+  isPublic?: boolean;
 }
 
 export interface AlbumSaveProgress { stage: 'original' | 'rendered' | 'thumbnail' | 'database'; percent?: number }
@@ -194,18 +198,18 @@ export async function saveAlbumPhoto(input: SaveAlbumPhoto, onProgress?: (progre
     };
     onProgress?.({ stage: 'database' });
     writeAttempted = true;
-    const write = (includePlaceholder: boolean) => {
-      const payload = includePlaceholder ? { ...changes, placeholder: input.images.placeholder } : changes;
+    // 없는 칸(0003·0004 미적용)은 그 칸을 빼고 다시 쓴다 — 이미지는 다시 올리지 않는다
+    const write = () => {
+      const payload = {
+        ...changes,
+        ...(placeholderColumnAvailable() ? { placeholder: input.images.placeholder } : {}),
+        ...(publicColumnAvailable() && input.isPublic !== undefined ? { is_public: input.isPublic } : {}),
+      };
       return previous
         ? client.from('photos').update(payload).eq('id', id).select('id').single()
         : client.from('photos').insert({ ...payload, id, original_key: originalKey, original_width: input.originalWidth, original_height: input.originalHeight, original_mime: input.original.type, original_bytes: input.original.size, original_filename: input.originalFilename ?? null }).select('id').single();
     };
-    const includePlaceholder = placeholderColumnAvailable();
-    let result = await write(includePlaceholder);
-    if (includePlaceholder && isMissingPlaceholderColumn(result.error)) {
-      disablePlaceholderColumn();
-      result = await write(false);
-    }
+    const result = await retryWithoutMissingColumns(write);
     if (result.error) {
       // Transport failures and gateway timeouts can precede a late DB commit.
       writeRejected = result.status >= 400 && result.status < 500 && result.status !== 408 && result.status !== 429;

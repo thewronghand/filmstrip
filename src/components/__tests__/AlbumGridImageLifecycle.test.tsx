@@ -8,7 +8,7 @@ vi.mock('@astryxdesign/core/Icon', () => ({ Icon: () => null }));
 vi.mock('@astryxdesign/core/IconButton', () => ({ IconButton: () => null }));
 import { Tile } from '@/components/AlbumGrid';
 
-const item: AlbumItem = { id: 'photo', updated_at: '2026-11-23', original_key: 'original', rendered_key: 'rendered', thumbnail_key: 'thumbnail', thumbnail_width: 600, thumbnail_height: 400, original_filename: null, placeholder: 'data:image/jpeg;base64,YWJj' };
+const item: AlbumItem = { id: 'photo', updated_at: '2026-11-23', original_key: 'original', rendered_key: 'rendered', thumbnail_key: 'thumbnail', thumbnail_width: 600, thumbnail_height: 400, original_filename: null, placeholder: 'data:image/jpeg;base64,YWJj', is_public: true };
 const callbacks = { onView: vi.fn(), onOpen: vi.fn(), onExport: vi.fn(), onDelete: vi.fn(), onImageError: vi.fn(), onImageLoad: vi.fn() };
 let container: HTMLDivElement;
 let root: Root;

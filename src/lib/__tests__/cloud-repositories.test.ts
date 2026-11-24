@@ -461,7 +461,7 @@ describe('album persistence', () => {
 });
 
 describe('album gallery', () => {
-  const item: AlbumItem = { id: 'photo-id', updated_at: '2026-11-18', original_key: 'user/original/x', rendered_key: 'user/rendered/y', thumbnail_key: 'user/thumbnail/z', thumbnail_width: 1200, thumbnail_height: 900, original_filename: '원본.png', placeholder: null };
+  const item: AlbumItem = { id: 'photo-id', updated_at: '2026-11-18', original_key: 'user/original/x', rendered_key: 'user/rendered/y', thumbnail_key: 'user/thumbnail/z', thumbnail_width: 1200, thumbnail_height: 900, original_filename: '원본.png', placeholder: null, is_public: true };
 
   it('loads thirty records at a time in latest updated order', async () => {
     mocks.db.rows.photos = Array.from({ length: 35 }, (_, index) => ({ ...item, id: String(index).padStart(2, '0'), updated_at: `2026-11-${String(index + 1).padStart(2, '0')}` }));

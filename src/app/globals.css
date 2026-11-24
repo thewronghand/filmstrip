@@ -38,8 +38,6 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 /* 로고는 f 글자 높이(20px)에 맞추고 아랫변을 글자 기준선에 둔다 */
 .wordmark img { display: block; flex: none; width: 20px; height: 20px; }
 .workspace { padding: 30px 5.2% 60px; }
-.login-screen { min-height: 100vh; align-items: center; justify-content: center; gap: 24px; padding: 20px; }
-.login-status { width: min(100%, 360px); }
 /* 데스크톱 편집기는 내용만큼만 높아지고 90dvh를 넘으면 안에서 스크롤한다. 미리보기는 남는 세로 공간(헤더·메타·버튼 몫을 뺀 높이)까지 키운다 */
 .editor-dialog { --editor-dialog-width: min(1400px, 96dvw); --editor-dialog-height: 90dvh; --preview-max-height: max(360px, calc(90dvh - 260px)); }
 .editor-dialog-content { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 20px 4px 8px; }
@@ -149,6 +147,10 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .album-view:focus-visible { outline: 2px solid white; outline-offset: -4px; box-shadow: inset 0 0 0 6px #000; }
 .album-actions { position: absolute; z-index: 3; inset: auto 0 0; display: flex; flex-wrap: wrap; justify-content: end; gap: 2px; padding: 24px 4px 4px; background: linear-gradient(transparent, rgba(0, 0, 0, .65)); pointer-events: none; }
 .album-actions button { pointer-events: auto; color: white; }
+/* 비공개 사진 표시 — 클릭은 보기 버튼으로 통과시킨다 */
+.album-private-badge { position: absolute; z-index: 3; top: 6px; left: 6px; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 0; background: rgba(0, 0, 0, .55); color: white; pointer-events: none; }
+.album-private-badge svg { width: 16px; height: 16px; }
+.album-detail-public { margin-right: auto; align-self: center; }
 .album-actions button:not(:hover):not(:active) { background-color: rgba(0, 0, 0, .4); }
 .album-detail { --album-detail-width: 96dvw; }
 .album-detail-image { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }

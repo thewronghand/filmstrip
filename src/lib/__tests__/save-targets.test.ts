@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { canCompleteSave, readSaveTargets, writeSaveTargets } from '@/lib/save-targets';
+import { canCompleteSave, initialPublicChoice, readPublicChoice, readSaveTargets, writePublicChoice, writeSaveTargets } from '@/lib/save-targets';
 
 const defaults = { album: true, file: true };
 
@@ -43,3 +43,26 @@ describe('save target preferences', () => {
   });
 });
 
+
+describe('public choice', () => {
+  it('defaults to public and remembers the last choice', () => {
+    const store = storage(null);
+    expect(readPublicChoice()).toBe(true);
+    writePublicChoice(false);
+    expect(store.setItem).toHaveBeenCalledWith('filmstrip.savePublic', 'false');
+    storage('false');
+    expect(readPublicChoice()).toBe(false);
+    storage('"no"');
+    expect(readPublicChoice()).toBe(true);
+    vi.stubGlobal('window', { get localStorage() { throw new Error('blocked'); } });
+    expect(readPublicChoice()).toBe(true);
+    expect(() => writePublicChoice(false)).not.toThrow();
+  });
+  it('starts an existing album photo from its own value instead of the remembered one', () => {
+    const remembered = vi.fn(() => true);
+    expect(initialPublicChoice(false, remembered)).toBe(false);
+    expect(remembered).not.toHaveBeenCalled();
+    expect(initialPublicChoice(undefined, remembered)).toBe(true);
+    expect(initialPublicChoice(undefined, () => false)).toBe(false);
+  });
+});

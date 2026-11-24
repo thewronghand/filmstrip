@@ -1,6 +1,7 @@
 import { downloadBlob } from '@/lib/download';
 import type { AlbumInputs } from '@/lib/album';
-import { disablePlaceholderColumn, isMissingPlaceholderColumn, placeholderColumnAvailable } from '@/lib/album-placeholder';
+import { placeholderColumnAvailable } from '@/lib/album-placeholder';
+import { disablePublicColumn, isMissingPublicColumn, publicColumnAvailable, retryWithoutMissingColumns } from '@/lib/album-visibility';
 import { parseCaptionLayout } from '@/lib/caption-presets';
 import { deleteObjectBatches } from '@/lib/storage-objects';
 import { requestDownloadUrls } from '@/lib/storage';
@@ -18,38 +19,42 @@ export interface AlbumItem {
   thumbnail_height: number;
   original_filename: string | null;
   placeholder: string | null;
+  /** 게스트 공개 여부(칸이 없는 DB에서는 true) */
+  is_public: boolean;
   taken_on?: string | null;
 }
 
 const BASE_ALBUM_COLUMNS = 'id,updated_at,taken_on,original_key,rendered_key,thumbnail_key,thumbnail_width,thumbnail_height,original_filename';
-const ALBUM_COLUMNS = `${BASE_ALBUM_COLUMNS},placeholder`;
+// 0003·0004 미적용 DB에서는 없는 칸을 빼고 읽는다
+function albumColumns(): string {
+  return `${BASE_ALBUM_COLUMNS}${publicColumnAvailable() ? ',is_public' : ''}${placeholderColumnAvailable() ? ',placeholder' : ''}`;
+}
+function normalizeAlbumItem(item: AlbumItem): AlbumItem {
+  return { ...item, placeholder: item.placeholder ?? null, is_public: item.is_public ?? true };
+}
 export async function readAlbumPage(offset: number): Promise<AlbumItem[]> {
   const client = createClient();
-  const read = (columns: string) => client.from('photos').select(columns)
-    .order('updated_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + ALBUM_PAGE_SIZE - 1);
-  const includePlaceholder = placeholderColumnAvailable();
-  let { data, error } = await read(includePlaceholder ? ALBUM_COLUMNS : BASE_ALBUM_COLUMNS);
-  if (includePlaceholder && isMissingPlaceholderColumn(error)) {
-    disablePlaceholderColumn();
-    ({ data, error } = await read(BASE_ALBUM_COLUMNS));
-  }
+  const { data, error } = await retryWithoutMissingColumns(() => client.from('photos').select(albumColumns())
+    .order('updated_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + ALBUM_PAGE_SIZE - 1));
   if (error) throw error;
-  return (data as unknown as AlbumItem[]).map((item) => ({ ...item, placeholder: item.placeholder ?? null }));
+  return (data as unknown as AlbumItem[]).map(normalizeAlbumItem);
 }
 
 export async function readAlbumItem(id: string): Promise<AlbumItem> {
   const client = createClient();
-  const read = (columns: string) => client.from('photos').select(columns).eq('id', id).maybeSingle();
-  const includePlaceholder = placeholderColumnAvailable();
-  let { data, error } = await read(includePlaceholder ? ALBUM_COLUMNS : BASE_ALBUM_COLUMNS);
-  if (includePlaceholder && isMissingPlaceholderColumn(error)) {
-    disablePlaceholderColumn();
-    ({ data, error } = await read(BASE_ALBUM_COLUMNS));
-  }
+  const { data, error } = await retryWithoutMissingColumns(() => client.from('photos').select(albumColumns()).eq('id', id).maybeSingle());
   if (error) throw error;
   if (!data) throw new Error('앨범 사진을 찾을 수 없습니다.');
-  const item = data as unknown as AlbumItem;
-  return { ...item, placeholder: item.placeholder ?? null };
+  return normalizeAlbumItem(data as unknown as AlbumItem);
+}
+
+/** 공개 여부만 바꾼다(updated_at·앨범 순서는 DB 트리거가 유지). */
+export async function updateAlbumPhotoPublic(id: string, isPublic: boolean): Promise<void> {
+  if (!publicColumnAvailable()) throw new Error('공개 설정을 아직 쓸 수 없습니다.');
+  const { data, error } = await createClient().from('photos').update({ is_public: isPublic }).eq('id', id).select('id').maybeSingle();
+  if (isMissingPublicColumn(error)) { disablePublicColumn(); throw new Error('공개 설정을 아직 쓸 수 없습니다.'); }
+  if (error) throw error;
+  if (!data) throw new Error('앨범 사진을 찾을 수 없습니다.');
 }
 
 export interface AlbumChange { id: string; kind: 'insert' | 'update'; sequence: number }

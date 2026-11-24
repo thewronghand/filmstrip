@@ -1,7 +1,7 @@
 import { unzipSync } from 'fflate';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BatchStatusList, firstSaveError, hasPrepared, initialSaveRows, readyToSave, restoreCancelledExports, rowsToPreRender, runAlbumOnlyQueue, runFileQueue, shouldCloseEditorAfterSave, shouldCloseFilePopover, updateSaveRow, type PreparedSave, type SavePhoto, type SaveRow } from '@/components/SavePopover';
+import { BatchStatusList, effectivePublic, firstSaveError, forgetSavedPublic, openingPublicChoice, openSaveRows, publicCheckboxDisabled, recordSavedPublic, rowsForPublicChange, runAlbumSaveQueue, runPublicOnlyUpdates, hasPrepared, initialSaveRows, readyToSave, restoreCancelledExports, rowsToPreRender, runAlbumOnlyQueue, runFileQueue, shouldCloseEditorAfterSave, shouldCloseFilePopover, updateSaveRow, type PreparedSave, type SavePhoto, type SaveRow } from '@/components/SavePopover';
 import { editorSnapshot } from '@/lib/album-gallery';
 import { createExportBundle, startBatchSave, StreamingZip } from '@/lib/batch-export';
 import type { BatchStatus } from '@/lib/batch';
@@ -260,5 +260,195 @@ describe('file download queue', () => {
     expect(await runFileQueue(['b'], state.getRow, prepare, upload, add, targets, state.status)).toEqual([]);
     expect(add).toHaveBeenCalledTimes(2); expect(state.getRow('b')?.upload).toBe('done');
     expect(state.getRows().filter(hasPrepared)).toHaveLength(0);
+  });
+});
+
+describe('public checkbox', () => {
+  const saved = (id: string, albumPublic = true): SavePhoto => ({ id, name: `${id}.jpg`, original: new Blob(), albumId: `album-${id}`, newId: id, albumSaved: true, albumPublic });
+
+  // SavePopover의 업로드·공개 갱신 래퍼와 같게: 시작 시점의 체크값으로 저장하고 끝나면 savedId·savedPublic을 기록한다
+  function popover(initial: SaveRow[], failUploads: string[] = [], initialChecked = true) {
+    let rows = initial;
+    let checked = initialChecked;
+    const fail = new Set(failUploads);
+    const calls = { prepare: 0, upload: [] as [string, boolean][], updatePublic: [] as [string, boolean][] };
+    const getRow = (id: string) => rows.find((item) => item.photo.id === id);
+    const status = (id: string, operation: 'render' | 'upload', next: BatchStatus, result?: PreparedSave, error?: unknown, release?: boolean) => {
+      rows = rows.map((item) => item.photo.id === id ? { ...updateSaveRow(item, operation, next, error, release), ...(result ? { prepared: result } : {}) } : item);
+    };
+    const prepare = async (photo: SavePhoto) => { calls.prepare += 1; return preparePhoto(photo); };
+    const upload = async (prepared: PreparedSave) => {
+      const value = checked;
+      if (fail.delete(prepared.photo.id)) throw new Error('업로드 오류');
+      calls.upload.push([prepared.photo.id, value]);
+      rows = recordSavedPublic(rows, prepared.photo.id, `album-${prepared.photo.id}`, value);
+    };
+    const updatePublic = async (row: SaveRow & { savedId: string }) => {
+      const value = checked;
+      calls.updatePublic.push([row.savedId, value]);
+      rows = recordSavedPublic(rows, row.photo.id, row.savedId, value);
+    };
+    const setPublic = (value: boolean) => { checked = value; rows = rowsForPublicChange(rows, value); };
+    const replaceRows = (next: SaveRow[]) => { rows = next; };
+    const retryIds = () => rows.filter((item) => item.upload !== 'done' && (item.render === 'failed' || item.upload === 'failed' || item.publicOnly)).map((item) => item.photo.id);
+    return { calls, getRow, status, prepare, upload, updatePublic, setPublic, replaceRows, retryIds, rows: () => rows, checked: () => checked };
+  }
+
+  it('is disabled while the album target is off or the popover is busy', () => {
+    expect(publicCheckboxDisabled({ album: true, file: false }, false)).toBe(false);
+    expect(publicCheckboxDisabled({ album: false, file: true }, false)).toBe(true);
+    expect(publicCheckboxDisabled({ album: true, file: true }, true)).toBe(true);
+  });
+
+  it('starts from the value actually saved in the album, independent of the checkbox or remembered choice', () => {
+    // 저장된 값은 편집기 사진 상태(albumPublic)에서 온다
+    const rows = initialSaveRows([saved('a', true), saved('b', false), row('c').photo], { album: true, file: false });
+    expect(rows.map((item) => [item.savedId, item.savedPublic])).toEqual([['album-a', true], ['album-b', false], [undefined, undefined]]);
+    expect(openingPublicChoice([saved('a', false), saved('b', false)], () => true)).toBe(false);
+    expect(openingPublicChoice([saved('a', true), saved('b', false)], () => false)).toBe(false);
+    expect(openingPublicChoice([saved('a', true), row('c').photo], () => false)).toBe(false);
+    expect(openingPublicChoice([saved('a', true)], () => false)).toBe(true);
+  });
+
+  it('after closing and reopening, still updates photos whose saved value differs from the checkbox', async () => {
+    // 새 3장 공개 저장(앨범+파일) → 공유 취소 → 닫기 → 다시 열기: 기억값이 비공개여도 저장된 값(공개)과 비교한다
+    const targets = { album: true, file: true };
+    const photos = ['a', 'b', 'c'].map((id) => saved(id, true));
+    const remembered = false;
+    const state = popover(openSaveRows(photos, targets, remembered), [], remembered);
+    expect(state.rows().map((item) => [item.upload, Boolean(item.publicOnly)])).toEqual([['waiting', true], ['waiting', true], ['waiting', true]]);
+    expect(shouldCloseEditorAfterSave(targets, 'shared', state.rows().map((item) => ({ ...item, render: 'done', exported: true })), false)).toBe(false);
+    await runPublicOnlyUpdates(['a', 'b', 'c'], state.getRow, state.updatePublic, state.status);
+    expect(state.calls.updatePublic).toEqual([['album-a', false], ['album-b', false], ['album-c', false]]);
+    expect(shouldCloseEditorAfterSave(targets, 'shared', state.rows().map((item) => ({ ...item, render: 'done', exported: true })), false)).toBe(true);
+  });
+
+  it('after reopening private photos, turning public on updates them (opposite direction)', async () => {
+    const targets = { album: true, file: false };
+    const photos = ['a', 'b'].map((id) => saved(id, false));
+    const opening = openingPublicChoice(photos, () => true);
+    expect(opening).toBe(false);
+    const state = popover(openSaveRows(photos, targets, opening));
+    expect(state.rows().map((item) => item.upload)).toEqual(['done', 'done']);
+    state.setPublic(true);
+    await runAlbumSaveQueue(state.retryIds(), state.getRow, state.prepare, state.upload, state.updatePublic, state.status);
+    expect(state.calls).toEqual({ prepare: 0, upload: [], updatePublic: [['album-a', true], ['album-b', true]] });
+    expect(shouldCloseEditorAfterSave(targets, 'skipped', state.rows(), true)).toBe(true);
+  });
+
+  it('marks saved photos public-only when the checkbox differs and back when it matches', () => {
+    const rows = initialSaveRows([saved('a'), row('b').photo], { album: true, file: false });
+    expect(rows.map((item) => [item.upload, item.savedId, item.savedPublic])).toEqual([['done', 'album-a', true], ['waiting', undefined, undefined]]);
+    const changed = rowsForPublicChange(rows, false);
+    expect(changed.map((item) => [item.upload, Boolean(item.publicOnly)])).toEqual([['waiting', true], ['waiting', false]]);
+    const reverted = rowsForPublicChange(changed, true);
+    expect(reverted.map((item) => [item.upload, Boolean(item.publicOnly)])).toEqual([['done', false], ['waiting', false]]);
+    expect(rowsForPublicChange([{ ...changed[0], upload: 'failed' }], true)[0].upload).toBe('done');
+  });
+
+  it('updates only is_public for a public-only change without rendering or uploading, then allows closing', async () => {
+    const targets = { album: true, file: false };
+    const state = popover(initialSaveRows([saved('a'), row('b').photo], targets));
+    state.setPublic(false);
+    await runAlbumSaveQueue(['a'], state.getRow, state.prepare, state.upload, state.updatePublic, state.status);
+    expect(state.calls).toEqual({ prepare: 0, upload: [], updatePublic: [['album-a', false]] });
+    expect(state.getRow('a')).toMatchObject({ upload: 'done', savedPublic: false });
+    await runAlbumSaveQueue(['b'], state.getRow, state.prepare, state.upload, state.updatePublic, state.status);
+    expect(state.calls).toEqual({ prepare: 1, upload: [['b', false]], updatePublic: [['album-a', false]] });
+    expect(shouldCloseEditorAfterSave(targets, 'skipped', state.rows(), false)).toBe(true);
+  });
+
+  it('applies a later public change to photos uploaded earlier in the same popover', async () => {
+    // 3장 공개 저장 중 1장 실패 → '공개' 끄고 재시도 → 성공했던 2장도 비공개로 갱신
+    const targets = { album: true, file: false };
+    const state = popover(initialSaveRows(['a', 'b', 'c'].map((id) => row(id).photo), targets), ['b']);
+    await runAlbumSaveQueue(['a', 'b', 'c'], state.getRow, state.prepare, state.upload, state.updatePublic, state.status);
+    expect(state.rows().map((item) => [item.upload, item.savedPublic])).toEqual([['done', true], ['failed', undefined], ['done', true]]);
+    state.setPublic(false);
+    expect(shouldCloseEditorAfterSave(targets, 'skipped', state.rows(), false)).toBe(false);
+    expect(state.retryIds()).toEqual(['a', 'b', 'c']);
+    await runAlbumSaveQueue(state.retryIds(), state.getRow, state.prepare, state.upload, state.updatePublic, state.status);
+    expect(state.calls.upload).toEqual([['a', true], ['c', true], ['b', false]]);
+    expect(state.calls.updatePublic).toEqual([['album-a', false], ['album-c', false]]);
+    expect(state.rows().map((item) => item.savedPublic)).toEqual([false, false, false]);
+    expect(shouldCloseEditorAfterSave(targets, 'skipped', state.rows(), false)).toBe(true);
+  });
+
+  it('switches album-saved rows to a public-only update after a cancelled share', async () => {
+    const targets = { album: true, file: true };
+    const state = popover(['a', 'b'].map((id) => preparedRow(id)));
+    for (const id of ['a', 'b']) { await state.upload(state.getRow(id)!.prepared!); state.status(id, 'upload', 'done'); }
+    // 공유 취소: 내보내기는 안 됐고 앨범 저장은 공개로 끝남
+    expect(shouldCloseEditorAfterSave(targets, 'cancelled', state.rows(), true)).toBe(false);
+    state.setPublic(false);
+    expect(state.rows().map((item) => [item.upload, Boolean(item.publicOnly), Boolean(item.prepared)])).toEqual([['waiting', true, true], ['waiting', true, true]]);
+    await runPublicOnlyUpdates(['a', 'b'], state.getRow, state.updatePublic, state.status);
+    const exported = state.rows().map((item) => ({ ...item, exported: true }));
+    expect(state.calls.upload).toHaveLength(2);
+    expect(state.calls.updatePublic).toEqual([['album-a', false], ['album-b', false]]);
+    expect(shouldCloseEditorAfterSave(targets, 'shared', exported, false)).toBe(true);
+  });
+
+  it('shows a failed public-only update and retries it without a full save', async () => {
+    const state = popover(initialSaveRows([saved('a')], { album: true, file: false }));
+    state.setPublic(false);
+    const failing = vi.fn().mockRejectedValueOnce(new Error('공개 설정을 바꾸지 못했습니다.'));
+    await runAlbumSaveQueue(['a'], state.getRow, state.prepare, state.upload, failing, state.status);
+    expect(state.getRow('a')).toMatchObject({ upload: 'failed', uploadError: '공개 설정을 바꾸지 못했습니다.' });
+    expect(state.retryIds()).toEqual(['a']);
+    await runAlbumSaveQueue(state.retryIds(), state.getRow, state.prepare, state.upload, state.updatePublic, state.status);
+    expect(state.getRow('a')).toMatchObject({ upload: 'done', savedPublic: false });
+    expect(state.calls.prepare).toBe(0);
+  });
+
+  it('skips the full upload of a public-only row in the file queue', async () => {
+    const targets = { album: true, file: true };
+    const state = popover(initialSaveRows([saved('a')], targets));
+    state.setPublic(false);
+    const addFile = vi.fn(async () => {});
+    await runFileQueue(['a'], state.getRow, state.prepare, state.upload, addFile, targets, state.status);
+    expect(addFile).toHaveBeenCalledTimes(1);
+    expect(state.calls.upload).toEqual([]);
+    expect(state.getRow('a')?.upload).toBe('waiting');
+  });
+
+  it('closes only when every saved public value matches the checked value', () => {
+    const targets = { album: true, file: false };
+    const done = { ...row('a'), render: 'done', upload: 'done', savedId: 'album-a', savedPublic: true } as SaveRow;
+    expect(shouldCloseEditorAfterSave(targets, 'skipped', [done], true)).toBe(true);
+    expect(shouldCloseEditorAfterSave(targets, 'skipped', [done], false)).toBe(false);
+    expect(shouldCloseEditorAfterSave(targets, 'skipped', [{ ...done, savedPublic: undefined }], true)).toBe(false);
+  });
+
+  it('treats a failed public-only update as unknown so reverting the checkbox still writes', async () => {
+    // 체크 해제 → 갱신 실패(늦은 커밋 가능) → 체크를 원래대로 되돌려도 쓰기 없이 완료되면 안 된다
+    const targets = { album: true, file: false };
+    const state = popover(initialSaveRows([saved('a', true)], targets));
+    state.setPublic(false);
+    // SavePopover의 updatePublic 래퍼와 같게: 실패하면 forgetSavedPublic 후 다시 던진다
+    const failing = async (item: SaveRow & { savedId: string }) => { state.replaceRows(forgetSavedPublic(state.rows(), item.photo.id)); throw new Error('공개 설정을 바꾸지 못했습니다.'); };
+    await runPublicOnlyUpdates(['a'], state.getRow, failing, state.status);
+    expect(state.getRow('a')).toMatchObject({ upload: 'failed', publicOnly: true, savedPublic: undefined });
+    state.setPublic(true);
+    expect(state.getRow('a')).toMatchObject({ upload: 'failed', publicOnly: true });
+    expect(shouldCloseEditorAfterSave(targets, 'skipped', state.rows().map((item) => ({ ...item, upload: 'done' as const })), true)).toBe(false);
+    await runAlbumSaveQueue(state.retryIds(), state.getRow, state.prepare, state.upload, state.updatePublic, state.status);
+    expect(state.calls.updatePublic).toEqual([['album-a', true]]);
+    expect(state.getRow('a')).toMatchObject({ upload: 'done', savedPublic: true });
+    expect(shouldCloseEditorAfterSave(targets, 'skipped', state.rows(), true)).toBe(true);
+  });
+
+  it('reopens a photo with an unknown saved value as a public-only update for either checkbox value', () => {
+    const photo: SavePhoto = { ...saved('a'), albumPublic: undefined };
+    for (const checked of [true, false]) {
+      const rows = openSaveRows([photo], { album: true, file: false }, checked);
+      expect(rows[0]).toMatchObject({ upload: 'waiting', publicOnly: true, savedId: 'album-a', savedPublic: undefined });
+    }
+  });
+
+  it('treats every save as public when the is_public column is missing', () => {
+    expect(effectivePublic(false, false)).toBe(true);
+    expect(effectivePublic(true, false)).toBe(false);
+    expect(effectivePublic(true, true)).toBe(true);
   });
 });

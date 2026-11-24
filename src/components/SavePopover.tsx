@@ -11,10 +11,11 @@ import type { AlbumInputs, RenderedAlbumImages } from '@/lib/album';
 import { createExportBundle, createFileOutput, isMobileDevice, shouldPreRenderForShare, startBatchSave, uniqueExportNames } from '@/lib/batch-export';
 import { runSequential, type BatchStatus } from '@/lib/batch';
 import { describeError } from '@/lib/errors';
-import { canCompleteSave, DEFAULT_SAVE_TARGETS, readSaveTargets, writeSaveTargets, type ExportResult, type SaveTargets } from '@/lib/save-targets';
+import { canCompleteSave, DEFAULT_SAVE_TARGETS, initialPublicChoice, readPublicChoice, readSaveTargets, writePublicChoice, writeSaveTargets, type ExportResult, type SaveTargets } from '@/lib/save-targets';
 import type { EditorSnapshot } from '@/lib/album-gallery';
 
-export interface SavePhoto { id: string; name: string; original: Blob; albumId: string | null; newId: string; albumSaved?: boolean }
+// albumPublic: 앨범에 실제로 저장돼 있는 이 장의 공개 여부(앨범에 없으면 undefined). 팝오버를 닫았다 열어도 유지되도록 편집기가 들고 있다.
+export interface SavePhoto { id: string; name: string; original: Blob; albumId: string | null; newId: string; albumSaved?: boolean; albumPublic?: boolean }
 export interface PreparedSave {
   photo: SavePhoto;
   images: RenderedAlbumImages;
@@ -23,14 +24,21 @@ export interface PreparedSave {
   inputs: AlbumInputs;
   snapshot: EditorSnapshot;
 }
-export interface SaveRow { photo: SavePhoto; render: BatchStatus; upload: BatchStatus; prepared?: PreparedSave; exported: boolean; renderError?: string; uploadError?: string }
+// savedId·savedPublic: 지금 앨범에 저장돼 있는 이 장의 id와 공개 여부(열 때 이미 저장돼 있었거나 이번 팝오버에서 저장한 값)
+// publicOnly: 저장된 내용은 그대로고 공개 여부만 체크값과 다른 장 — 재렌더·재업로드 없이 savedId로 공개 여부만 갱신한다
+export interface SaveRow { photo: SavePhoto; render: BatchStatus; upload: BatchStatus; prepared?: PreparedSave; exported: boolean; renderError?: string; uploadError?: string; publicOnly?: boolean; savedId?: string; savedPublic?: boolean }
 export function hasPrepared(row: SaveRow): row is SaveRow & { prepared: PreparedSave } { return Boolean(row.prepared); }
 interface Props {
   disabled: boolean;
   photos: SavePhoto[];
   overwrite: boolean;
   prepare: (photo: SavePhoto) => Promise<PreparedSave>;
-  upload: (prepared: PreparedSave) => Promise<void>;
+  /** 앨범에 저장하고 저장된 앨범 사진 id를 돌려준다 */
+  upload: (prepared: PreparedSave, isPublic: boolean) => Promise<string>;
+  /** 공개 여부만 바뀐 앨범 사진(albumId)의 is_public만 갱신한다. photoId는 편집기 사진 id(저장된 공개 값 갱신용) */
+  updatePublic: (photoId: string, albumId: string, isPublic: boolean) => Promise<void>;
+  /** is_public 칸이 있는 DB인지(0004 미적용이면 '공개' 체크박스를 숨기고 공개로 간주) */
+  publicAvailable: boolean;
   onOpenChange: (open: boolean) => void;
   onAlbumComplete: () => void;
   onError: (error: unknown) => void;
@@ -58,7 +66,34 @@ export function firstSaveError(rows: readonly SaveRow[]): string | null {
 }
 
 export function initialSaveRows(photos: readonly SavePhoto[], targets: SaveTargets): SaveRow[] {
-  return photos.map((photo) => ({ photo, render: photo.albumSaved && !targets.file ? 'done' : 'waiting', upload: photo.albumSaved ? 'done' : 'waiting', exported: false }));
+  return photos.map((photo) => ({
+    photo, render: photo.albumSaved && !targets.file ? 'done' : 'waiting', upload: photo.albumSaved ? 'done' : 'waiting', exported: false,
+    // 열 때 이미 저장돼 있던 장은 편집기가 들고 있는 실제 저장 값(albumPublic)을 쓴다
+    // albumPublic이 undefined면 '모름'(앞선 공개 갱신이 실패해 늦게 반영됐을 수 있음) — 공개 여부만 다시 쓴다
+    ...(photo.albumSaved && photo.albumId ? { savedId: photo.albumId, savedPublic: photo.albumPublic } : {}),
+  }));
+}
+
+/** 열 때 체크 초기값: 모든 장이 앨범에 같은 공개 값으로 저장돼 있으면 그 값, 아니면(새 사진 포함) 기억된 값. */
+export function openingPublicChoice(photos: readonly SavePhoto[], remembered: () => boolean): boolean {
+  const first = photos[0]?.albumPublic;
+  const common = first !== undefined && photos.every((photo) => photo.albumId && photo.albumPublic === first) ? first : undefined;
+  return initialPublicChoice(common, remembered);
+}
+
+/** 팝오버를 열 때의 행: 저장된 공개 값이 체크 초기값과 다른 장은 처음부터 '공개 여부만 갱신' 대상이다. */
+export function openSaveRows(photos: readonly SavePhoto[], targets: SaveTargets, isPublic: boolean): SaveRow[] {
+  return rowsForPublicChange(initialSaveRows(photos, targets), isPublic);
+}
+
+/** 저장(전체 저장 또는 공개 여부 갱신)이 끝난 장의 앨범 id와 실제 저장된 공개 값을 기록한다. */
+export function recordSavedPublic(rows: readonly SaveRow[], photoId: string, albumId: string, isPublic: boolean): SaveRow[] {
+  return rows.map((row) => row.photo.id === photoId ? { ...row, savedId: albumId, savedPublic: isPublic } : row);
+}
+
+/** 공개 여부 갱신이 실패하면 늦게 커밋됐을 수 있어 저장된 공개 값을 '모름'으로 둔다. */
+export function forgetSavedPublic(rows: readonly SaveRow[], photoId: string): SaveRow[] {
+  return rows.map((row) => row.photo.id === photoId ? { ...row, savedPublic: undefined } : row);
 }
 
 export function rowsToPreRender(rows: readonly SaveRow[], targets: SaveTargets, shareMode: boolean): SaveRow[] {
@@ -107,7 +142,7 @@ export async function runFileQueue(
   for (const id of ids) {
     if (!isActive()) break;
     const row = getRow(id);
-    if (!row || (row.exported && (!targets.album || row.upload === 'done'))) continue;
+    if (!row || (row.exported && (!targets.album || row.upload === 'done' || row.publicOnly))) continue;
     let prepared: PreparedSave | undefined;
     updateStatus(id, 'render', 'working');
     try {
@@ -124,7 +159,7 @@ export async function runFileQueue(
       updateStatus(id, 'render', 'failed', undefined, error); continue;
     }
     try {
-      if (targets.album && row.upload !== 'done') {
+      if (targets.album && row.upload !== 'done' && !row.publicOnly) {
         updateStatus(id, 'upload', 'working');
         try { await upload(prepared); if (isActive()) updateStatus(id, 'upload', 'done', undefined, undefined, true); }
         catch (error) { if (isActive()) updateStatus(id, 'upload', 'failed', undefined, error, true); }
@@ -134,8 +169,10 @@ export async function runFileQueue(
   return added;
 }
 
-export function shouldCloseEditorAfterSave(targets: SaveTargets, result: ExportResult | 'failed', rows: readonly SaveRow[]): boolean {
-  return targets.album && result !== 'failed' && result !== 'cancelled' && rows.every((row) => row.render === 'done' && row.upload === 'done' && (!targets.file || row.exported));
+// isPublic을 주면 모든 장의 저장된 공개 값이 체크값과 같을 때만 닫는다
+export function shouldCloseEditorAfterSave(targets: SaveTargets, result: ExportResult | 'failed', rows: readonly SaveRow[], isPublic?: boolean): boolean {
+  return targets.album && result !== 'failed' && result !== 'cancelled' && rows.every((row) => row.render === 'done' && row.upload === 'done' && (!targets.file || row.exported)
+    && (isPublic === undefined || row.savedPublic === isPublic));
 }
 
 export function restoreCancelledExports(rows: SaveRow[], pendingIds: ReadonlySet<string>): SaveRow[] {
@@ -144,6 +181,51 @@ export function restoreCancelledExports(rows: SaveRow[], pendingIds: ReadonlySet
 
 export function shouldCloseFilePopover(targets: SaveTargets, result: ExportResult | 'failed', rows: readonly SaveRow[]): boolean {
   return !targets.album && result !== 'failed' && result !== 'cancelled' && rows.every((row) => row.render === 'done' && row.exported);
+}
+
+// 저장돼 있는 장(열 때 저장돼 있었거나 이번 팝오버에서 저장을 마친 장)은 저장된 공개 값이 체크값과 달라지면
+// '공개 여부만 갱신' 대상으로 돌리고, 같아지면 저장 완료로 되돌린다. 아직 저장 안 된 장은 저장할 때 체크값을 쓴다.
+export function rowsForPublicChange(rows: readonly SaveRow[], isPublic: boolean): SaveRow[] {
+  return rows.map((row) => {
+    if (!row.savedId || row.upload === 'working') return row;
+    // 모름(undefined)은 체크값과 같다고 보지 않는다 — 항상 공개 여부를 다시 쓴다
+    if (row.savedPublic !== isPublic) return row.upload === 'done' ? { ...row, upload: 'waiting', publicOnly: true } : row.publicOnly ? row : { ...row, publicOnly: true };
+    if (row.publicOnly) return { ...row, upload: 'done', publicOnly: undefined, uploadError: undefined };
+    return row;
+  });
+}
+
+// 공개 여부만 바뀐 장을 차례로 갱신한다(렌더·업로드 없음). 준비된 이미지는 파일 내보내기에 쓰일 수 있어 놓지 않는다.
+export async function runPublicOnlyUpdates(
+  ids: readonly string[], getRow: (id: string) => SaveRow | undefined,
+  updatePublic: (row: SaveRow & { savedId: string }) => Promise<void>, updateStatus: UpdateStatus,
+): Promise<void> {
+  for (const id of ids) {
+    const row = getRow(id);
+    if (!row?.publicOnly || !row.savedId || row.upload === 'done') continue;
+    updateStatus(id, 'upload', 'working');
+    try { await updatePublic({ ...row, savedId: row.savedId }); updateStatus(id, 'upload', 'done'); }
+    catch (error) { updateStatus(id, 'upload', 'failed', undefined, error); }
+  }
+}
+
+// 앨범만 저장: 공개 여부만 바뀐 장은 갱신만, 나머지는 렌더·업로드한다.
+export async function runAlbumSaveQueue(
+  ids: readonly string[], getRow: (id: string) => SaveRow | undefined,
+  prepare: (photo: SavePhoto) => Promise<PreparedSave>, upload: (prepared: PreparedSave) => Promise<void>,
+  updatePublic: (row: SaveRow & { savedId: string }) => Promise<void>, updateStatus: UpdateStatus,
+): Promise<void> {
+  await runPublicOnlyUpdates(ids, getRow, updatePublic, updateStatus);
+  await runAlbumOnlyQueue(ids.filter((id) => !getRow(id)?.publicOnly), getRow, prepare, upload, updateStatus);
+}
+
+/** 칸이 없는 DB(0004 미적용)에서는 체크박스를 숨기고 모든 사진을 공개로 간주한다. */
+export function effectivePublic(publicAvailable: boolean, checked: boolean): boolean {
+  return publicAvailable ? checked : true;
+}
+
+export function publicCheckboxDisabled(targets: SaveTargets, busy: boolean): boolean {
+  return busy || !targets.album;
 }
 
 function targetsDone(rows: readonly SaveRow[], album: boolean): number {
@@ -166,7 +248,7 @@ export function BatchStatusList({ rows, albumOnly = false, streaming = false, al
   </div>;
 }
 
-export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOpenChange, onAlbumComplete, onError }: Props) {
+export function SavePopover({ disabled, photos, overwrite, prepare, upload: uploadPhoto, updatePublic: updatePhotoPublic, publicAvailable, onOpenChange, onAlbumComplete, onError }: Props) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState('');
@@ -175,6 +257,8 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
   const [targets, setTargets] = useState<SaveTargets>(DEFAULT_SAVE_TARGETS);
   const [mobile, setMobile] = useState(false);
   const [shareMode, setShareMode] = useState(false);
+  const [isPublic, setIsPublic] = useState(true);
+  const publicRef = useRef(true);
   const rowsRef = useRef<SaveRow[]>([]);
   const busyRef = useRef(false);
   const generation = useRef(0);
@@ -183,6 +267,22 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
   const rootRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<() => void>(() => {});
+
+  // 저장 시점의 공개 체크값을 함께 넘기고, 끝나면 그 장에 실제로 저장된 id·공개 값을 기록한다
+  const currentPublic = () => effectivePublic(publicAvailable, publicRef.current);
+  async function upload(prepared: PreparedSave) {
+    const value = currentPublic();
+    const albumId = await uploadPhoto(prepared, value);
+    // 기억값은 새 사진을 저장하는 데 성공했을 때만 쓴다(새 사진 기본값용)
+    if (!prepared.photo.albumId) writePublicChoice(value);
+    updateRows((current) => recordSavedPublic(current, prepared.photo.id, albumId, value));
+  }
+  async function updatePublic(row: SaveRow & { savedId: string }) {
+    const value = currentPublic();
+    try { await updatePhotoPublic(row.photo.id, row.savedId, value); }
+    catch (error) { updateRows((current) => forgetSavedPublic(current, row.photo.id)); throw error; }
+    updateRows((current) => recordSavedPublic(current, row.photo.id, row.savedId, value));
+  }
 
   useEffect(() => () => { generation.current += 1; }, []);
   useEffect(() => {
@@ -230,10 +330,12 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
     if (!next) { updateRows(() => []); setWorking(false); return; }
     const selectedTargets = loadedTargets.current ? targets : readSaveTargets();
     if (!loadedTargets.current) { setTargets(selectedTargets); loadedTargets.current = true; }
+    const nextPublic = effectivePublic(publicAvailable, openingPublicChoice(photos, readPublicChoice));
+    publicRef.current = nextPublic; setIsPublic(nextPublic);
     setMobile(isMobileDevice());
     const nextShareMode = shouldPreRenderForShare(photos.length);
     setShareMode(nextShareMode);
-    const initial = initialSaveRows(photos, selectedTargets);
+    const initial = openSaveRows(photos, selectedTargets, nextPublic);
     updateRows(() => initial);
     requestAnimationFrame(() => { if (generation.current === current) rootRef.current?.scrollIntoView({ block: 'nearest' }); });
     const preRender = rowsToPreRender(initial, selectedTargets, nextShareMode);
@@ -253,15 +355,20 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
       if (missing.length) void renderRows(missing, generation.current);
     }
   }
+  function changePublic(value: boolean) {
+    if (busyRef.current) return;
+    publicRef.current = value; setIsPublic(value);
+    updateRows((current) => rowsForPublicChange(current, value));
+  }
   function saveAlbumOnly(ids: string[]) {
     if (busyRef.current) return;
     const current = generation.current;
     setShareCancelled(false);
     setWorking(true, '앨범에 저장 중...');
-    void runAlbumOnlyQueue(ids, (id) => rowsRef.current.find((row) => row.photo.id === id), prepare, upload,
+    void runAlbumSaveQueue(ids, (id) => rowsRef.current.find((row) => row.photo.id === id), prepare, upload, updatePublic,
       (...args) => { if (generation.current === current) updateStatus(...args); }).then(() => {
       if (generation.current !== current) return;
-      if (shouldCloseEditorAfterSave(targets, 'skipped', rowsRef.current)) {
+      if (shouldCloseEditorAfterSave(targets, 'skipped', rowsRef.current, currentPublic())) {
         setWorking(false); changeOpen(false); onAlbumComplete(); return;
       }
       setWorking(false);
@@ -287,12 +394,14 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
           }, targets, (...args) => { if (isActive()) updateStatus(...args); }, isActive);
         if (!isActive()) return;
         await output?.finish(() => { if (generation.current === current) setPhase('압축 마무리 중...'); });
+        if (!isActive()) return;
+        if (targets.album) await runPublicOnlyUpdates(ids, (id) => rowsRef.current.find((row) => row.photo.id === id), updatePublic, (...args) => { if (isActive()) updateStatus(...args); });
         if (generation.current === current && added.length) {
           const exported = new Set(added);
           updateRows((all) => all.map((row) => exported.has(row.photo.id) ? { ...row, exported: true } : row));
         }
         if (generation.current !== current) return;
-        if (shouldCloseEditorAfterSave(targets, 'downloaded', rowsRef.current)) {
+        if (shouldCloseEditorAfterSave(targets, 'downloaded', rowsRef.current, currentPublic())) {
           setWorking(false); changeOpen(false); onAlbumComplete(); return;
         }
         if (shouldCloseFilePopover(targets, 'downloaded', rowsRef.current)) {
@@ -315,7 +424,8 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
       saveFiles(rowsRef.current.filter((row) => !row.exported || (targets.album && row.upload !== 'done')).map((row) => row.photo.id));
       return;
     }
-    const pendingUploadIds = rowsRef.current.filter((row) => hasPrepared(row) && row.upload !== 'done').map((row) => row.photo.id);
+    const pendingUploadIds = rowsRef.current.filter((row) => hasPrepared(row) && row.upload !== 'done' && !row.publicOnly).map((row) => row.photo.id);
+    const publicOnlyIds = targets.album ? rowsRef.current.filter((row) => row.publicOnly && row.upload !== 'done').map((row) => row.photo.id) : [];
     const pendingExport = targets.file ? rowsRef.current.filter(hasPrepared).filter((row) => !row.exported) : [];
     const bundle = pendingExport.length
       ? createExportBundle(pendingExport.map((row) => ({ name: row.photo.name, blob: row.prepared.images.rendered }))) : null;
@@ -347,9 +457,11 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
         return 'failed' as const;
       }).finally(() => { if (generation.current === current && uploadPending) setPhase('앨범에 저장 중...'); }),
       (albumResult ?? Promise.resolve([])).finally(() => { uploadPending = false; }),
+      // 공유 호출 뒤에 시작해 사용자 제스처를 깨지 않는다
+      runPublicOnlyUpdates(publicOnlyIds, (id) => rowsRef.current.find((row) => row.photo.id === id), updatePublic, (...args) => { if (generation.current === current) updateStatus(...args); }),
     ]).then(([result]) => {
       if (generation.current !== current) return;
-      if (shouldCloseEditorAfterSave(targets, result, rowsRef.current)) {
+      if (shouldCloseEditorAfterSave(targets, result, rowsRef.current, currentPublic())) {
         setWorking(false); changeOpen(false); onAlbumComplete(); return;
       }
       if (shouldCloseFilePopover(targets, result, rowsRef.current)) {
@@ -367,13 +479,14 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload, onOp
 
   return <div ref={rootRef}><Popover label="저장" placement="above" alignment="end" width={340} isEnabled={!disabled || open} isOpen={open} onOpenChange={changeOpen} hasLightDismiss={false} hasEscapeDismiss={false} closeButtonLabel="닫기" content={<div ref={contentRef}><VStack className="save-options" gap={3}>
     <CheckboxInput label={overwrite ? '앨범에 덮어쓰기' : '앨범에 저장하기'} value={targets.album} isDisabled={busy} onChange={(value) => changeTarget('album', value)} />
+    {publicAvailable && <CheckboxInput label="공개" value={isPublic} isDisabled={publicCheckboxDisabled(targets, busy)} onChange={changePublic} />}
     <CheckboxInput label="파일로 내보내기" value={targets.file} isDisabled={busy} onChange={(value) => changeTarget('file', value)} />
     {mobile && rows.length > 10 && <Text as="p">10장이 넘으면 ZIP으로 받습니다.</Text>}
     <BatchStatusList rows={rows} albumOnly={albumOnly} streaming={targets.file && !shareMode} album={targets.album} />
     {busy && <div><Spinner size="sm" label={phase} /></div>}
     {shareCancelled && <Text as="p">공유가 취소됐습니다.</Text>}
     {hasRenderFailure && !albumOnly && <Text as="p">실패한 장을 제외한 성공한 장만 처리합니다.</Text>}
-    {albumOnly && (hasRenderFailure || hasUploadFailure) && <ActionButton label="실패한 장 다시 시도" isDisabled={busy} onClick={() => saveAlbumOnly(rowsRef.current.filter((row) => row.upload !== 'done' && (row.render === 'failed' || row.upload === 'failed')).map((row) => row.photo.id))} />}
+    {albumOnly && (hasRenderFailure || hasUploadFailure) && <ActionButton label="실패한 장 다시 시도" isDisabled={busy} onClick={() => saveAlbumOnly(rowsRef.current.filter((row) => row.upload !== 'done' && (row.render === 'failed' || row.upload === 'failed' || row.publicOnly)).map((row) => row.photo.id))} />}
     {!albumOnly && hasRenderFailure && <ActionButton label="실패한 장 다시 시도" isDisabled={busy} onClick={() => { const failed = rowsRef.current.filter((row) => row.render === 'failed'); if (shareMode) void renderRows(failed, generation.current); else saveFiles(failed.map((row) => row.photo.id)); }} />}
     {!albumOnly && hasUploadFailure && <ActionButton label="실패한 앨범 저장 다시 시도" isDisabled={busy} onClick={complete} />}
     <ActionButton label="완료" variant="primary" isDisabled={!canCompleteSave(targets, busy, ready)} onClick={complete} />

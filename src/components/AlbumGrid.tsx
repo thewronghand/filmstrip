@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowDownTrayIcon, ArrowUpRightIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { ArrowDownTrayIcon, ArrowUpRightIcon, LockClosedIcon, PlusIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -11,7 +11,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import { ActionButton } from '@/components/ActionButton';
 import { AlbumDetail } from '@/components/AlbumDetail';
 import { CollageGrid } from '@/components/CollageGrid';
-import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type AlbumPages, type AlbumPagesAction, type PreparedShare } from '@/lib/album-gallery';
+import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type AlbumPages, type AlbumPagesAction, type PreparedShare, updateAlbumPhotoPublic } from '@/lib/album-gallery';
 import { backfillAlbumPlaceholder } from '@/lib/album-placeholder';
 import { describeError } from '@/lib/errors';
 import { albumPageLayoutPhotos, CREATE_TILE_ID } from '@/lib/layouts/collage';
@@ -31,8 +31,10 @@ export function albumSaveChange(photos: readonly { id: string }[], saved: Readon
   return { id, kind, sequence, afterId, beforeId };
 }
 
-type OrderedAlbumAction = AlbumPagesAction | { type: 'ordered-save'; item: AlbumItem; change: AlbumGridChange };
+type OrderedAlbumAction = AlbumPagesAction | { type: 'ordered-save'; item: AlbumItem; change: AlbumGridChange } | { type: 'public'; id: string; isPublic: boolean };
 export function reduceOrderedAlbumPages(state: AlbumPages, action: OrderedAlbumAction): AlbumPages {
+  // 공개 여부만 바꾸면 자리(updated_at 순서)는 그대로 둔다
+  if (action.type === 'public') return { ...state, pages: state.pages.map((page) => page.items.some((item) => item.id === action.id) ? { ...page, items: page.items.map((item) => item.id === action.id ? { ...item, is_public: action.isPublic } : item) } : page) };
   if (action.type !== 'ordered-save') return reduceAlbumPages(state, action);
   const next = reduceAlbumPages(state, { type: 'saved', item: action.item, kind: action.change.kind });
   if (action.change.kind !== 'insert' || !next.pages.length) return next;
@@ -68,7 +70,8 @@ export function Tile({ item, url, disabled, onView, onOpen, onExport, onDelete, 
         else onImageError();
       }} />;
     })}
-    <button type="button" className="album-view" data-album-photo-id={item.id} aria-label={`앨범 사진 보기: ${label}`} disabled={disabled} onClick={onView} />
+    {!item.is_public && <span className="album-private-badge" aria-hidden="true"><Icon icon={LockClosedIcon} /></span>}
+    <button type="button" className="album-view" data-album-photo-id={item.id} aria-label={`앨범 사진 보기: ${label}${item.is_public ? '' : ' (비공개)'}`} disabled={disabled} onClick={onView} />
     <div className="album-actions">
       <IconButton label={`열기: ${label}`} tooltip="열기" size="sm" variant="ghost" isDisabled={disabled} icon={<Icon icon={ArrowUpRightIcon} />} onClick={(event) => { event.stopPropagation(); onOpen(); }} />
       <IconButton label={`내보내기: ${label}`} tooltip="내보내기" size="sm" variant="ghost" isDisabled={disabled} icon={<Icon icon={ArrowDownTrayIcon} />} onClick={(event) => { event.stopPropagation(); onExport(); }} />
@@ -253,6 +256,10 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
     {actionBusy && !deleteTarget ? <Spinner label={actionLabel} /> : prepared && <div className="album-share-ready"><span>{sharing ? '공유 중...' : '사진을 공유할 준비가 됐습니다.'}</span><ActionButton label="공유" variant="primary" isDisabled={sharing} onClick={shareNow} /><ActionButton label="취소" isDisabled={sharing} onClick={clearPrepared} /></div>}
   </div>;
   const actionsDisabled = disabled || moreLoading || actionBusy || sharing;
+  async function changePublic(id: string, isPublic: boolean) {
+    await updateAlbumPhotoPublic(id, isPublic);
+    if (mounted.current && !deletedIds.current.has(id)) dispatch({ type: 'public', id, isPublic });
+  }
   function editItem(item: AlbumItem) {
     setDetailId(null);
     void runAction('앨범 사진 불러오는 중...', () => onOpen(item, urls[item.thumbnail_key]));
@@ -269,7 +276,7 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
     {moreLoading && <div className="album-more-skeleton"><CollageGrid pages={morePlaceholders} renderPhoto={renderPlaceholder} /></div>}
     {album.hasMore && <div className="album-more"><ActionButton label={moreLoading ? '불러오는 중...' : '더 보기'} isDisabled={moreLoading || disabled || Boolean(changes.length) || actionBusy || sharing} onClick={() => { void more(); }} /></div>}
     {!detail && transfer && <div className="album-transfer-progress">{transfer}</div>}
-    {detail && <AlbumDetail key={`${detail.id}:${detail.rendered_key}`} item={detail} thumbnailUrl={urls[detail.thumbnail_key]} disabled={actionsDisabled} error={error} transfer={transfer} onClose={() => setDetailId(null)} onEdit={() => editItem(detail)} onExport={() => { void prepareExport(detail); }} onDelete={() => setDeleteTarget(detail)} />}
+    {detail && <AlbumDetail key={`${detail.id}:${detail.rendered_key}`} item={detail} thumbnailUrl={urls[detail.thumbnail_key]} disabled={actionsDisabled} error={error} transfer={transfer} onClose={() => setDetailId(null)} onEdit={() => editItem(detail)} onExport={() => { void prepareExport(detail); }} onDelete={() => setDeleteTarget(detail)} onPublicChange={(value) => changePublic(detail.id, value)} />}
     <AlertDialog isOpen={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !actionBusy) setDeleteTarget(null); }} title="사진 삭제" description="앨범 사진과 원본, 완성본을 삭제할까요?" actionLabel="삭제" cancelLabel="취소" isActionLoading={actionBusy} onAction={() => { void remove(); }} />
   </section>;
 }

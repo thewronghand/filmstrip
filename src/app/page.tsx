@@ -3,7 +3,6 @@
 import { AdjustmentsHorizontalIcon } from '@heroicons/react/24/outline';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Banner } from '@astryxdesign/core/Banner';
-import { Button } from '@astryxdesign/core/Button';
 import type { ISODateString } from '@astryxdesign/core/Calendar';
 import { DateInput } from '@astryxdesign/core/DateInput';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
@@ -26,13 +25,15 @@ import { ActionButton } from '@/components/ActionButton';
 import { AlbumGrid, albumSaveChange, type AlbumGridChange } from '@/components/AlbumGrid';
 import { AlbumLoadingPreview, type AlbumPlaceholder } from '@/components/AlbumLoadingPreview';
 import { FloatingField } from '@/components/FloatingField';
+import { GuestAlbum } from '@/components/GuestAlbum';
 import { Header } from '@/components/Header';
 import { PresetsDialog } from '@/components/PresetsDialog';
 import { SavePopover, type PreparedSave, type SavePhoto } from '@/components/SavePopover';
 import { StripEditor } from '@/components/StripEditor';
 import { describeError } from '@/lib/errors';
 import { loadAlbumPhoto, prepareAlbumPhoto, saveAlbumPhoto, type AlbumInputs } from '@/lib/album';
-import { editorBatchSnapshot, editorSnapshot, hasUnsavedEdits, isAlbumPhotoCurrent, markAlbumPhotoSaved, savedBatchSnapshot, type EditorSnapshot, type AlbumItem } from '@/lib/album-gallery';
+import { editorBatchSnapshot, editorSnapshot, hasUnsavedEdits, isAlbumPhotoCurrent, markAlbumPhotoSaved, savedBatchSnapshot, updateAlbumPhotoPublic, type EditorSnapshot, type AlbumItem } from '@/lib/album-gallery';
+import { publicColumnAvailable } from '@/lib/album-visibility';
 import { CAPTION_LAYOUT_OPTIONS, parseCaptionLayout } from '@/lib/caption-presets';
 import { loadImage } from '@/lib/download';
 import { preventFileNavigation } from '@/lib/drag';
@@ -285,7 +286,7 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
       if (sequence !== photoSequence.current) return;
       loaded.image.removeAttribute('src');
       const openedSlots = deriveSlots({ ...loaded.inputs, camera: presets.cameras.find((item) => item.id === loaded.inputs.cameraId), film: presets.films.find((item) => item.id === loaded.inputs.filmId) }, loaded.inputs.overrides);
-      replacePhotos([{ id: crypto.randomUUID(), original: loaded.original, name: loaded.name, albumId: loaded.id, newId: crypto.randomUUID(), albumSavedSnapshot: editorSnapshot(loaded.original, loaded.inputs, openedSlots) }]); setPhotoLoading(true);
+      replacePhotos([{ id: crypto.randomUUID(), original: loaded.original, name: loaded.name, albumId: loaded.id, albumPublic: loaded.isPublic, newId: crypto.randomUUID(), albumSavedSnapshot: editorSnapshot(loaded.original, loaded.inputs, openedSlots) }]); setPhotoLoading(true);
       batchSaved.current.clear();
       setDate(loaded.inputs.date); setCameraId(loaded.inputs.cameraId); setFilmId(loaded.inputs.filmId);
       setIso(loaded.inputs.iso); setAperture(loaded.inputs.aperture); setShutter(loaded.inputs.shutter);
@@ -346,7 +347,7 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
     const logo = stored ? await loadLogo(stored.blob) : null;
     return prepareAlbumPhoto(item, inputs, slots, logo);
   }
-  async function saveToAlbum(prepared: PreparedSave) {
+  async function saveToAlbum(prepared: PreparedSave, isPublic: boolean) {
     const { photo: item, images } = prepared;
     setAlbumBusy(true);
     window.clearTimeout(progressTimer.current);
@@ -355,7 +356,7 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
       const result = await saveAlbumPhoto({
         id: item.albumId, newId: item.albumId ? undefined : item.newId,
         original: item.original, originalFilename: item.name, originalWidth: prepared.width, originalHeight: prepared.height, images,
-        inputs: prepared.inputs,
+        inputs: prepared.inputs, isPublic,
       }, (progress) => {
         const labels = { original: '원본 업로드', rendered: '완성본 업로드', thumbnail: '썸네일 업로드', database: '앨범에 저장 중' };
         setSaveProgress({ label: `${item.name} · ${labels[progress.stage]}`, percent: progress.percent });
@@ -363,17 +364,31 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
       const kind = item.albumId ? 'update' : 'insert';
       const change = albumSaveChange(photosRef.current, batchSaved.current, item.id, result.id, kind, ++changeSequence.current);
       batchSaved.current.set(item.id, { id: result.id, kind });
-      photosRef.current = markAlbumPhotoSaved(photosRef.current, item.id, result.id, prepared.snapshot);
+      // 이 장에 실제로 저장된 공개 값을 기억해 팝오버를 닫았다 열어도 맞는 값에서 시작한다
+      photosRef.current = markAlbumPhotoSaved(photosRef.current, item.id, result.id, prepared.snapshot).map((photo) => photo.id === item.id ? { ...photo, albumPublic: isPublic } : photo);
       setPhotos(photosRef.current);
       const saved = savedBatchSnapshot(photosRef.current, inputs, slots);
       if (saved) savedSnapshot.current = saved;
       setAlbumChanges((previous) => [...previous, change]);
       if (result.cleanupFailed) toast({ body: '앨범에 저장했지만 이전 이미지를 정리하지 못했습니다.', uniqueID: 'album-save' });
+      return result.id;
     } catch (error) {
       // 실패한 장의 진행률이 남지 않게 지운다(실패 원인은 팝오버 목록에 표시)
       setSaveProgress(null);
       throw error;
     } finally { setAlbumBusy(false); }
+  }
+  // 편집 내용은 그대로고 공개 여부만 바뀐 기존 사진 — is_public만 갱신해 앨범 순서를 유지한다
+  async function updateAlbumPublic(photoId: string, albumId: string, isPublic: boolean) {
+    // 실패하면 늦게 커밋됐을 수 있어 이 장의 저장된 공개 값을 '모름'으로 둔다(다시 열면 갱신 대상)
+    const remember = (value: boolean | undefined) => {
+      photosRef.current = photosRef.current.map((photo) => photo.id === photoId ? { ...photo, albumPublic: value } : photo);
+      setPhotos(photosRef.current);
+    };
+    try { await updateAlbumPhotoPublic(albumId, isPublic); }
+    catch (error) { remember(undefined); throw error; }
+    remember(isPublic);
+    setAlbumChanges((previous) => [...previous, { id: albumId, kind: 'update', sequence: ++changeSequence.current }]);
   }
   function saveOpenChange(open: boolean) {
     if (open) {
@@ -401,7 +416,7 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
     <Header onSignOut={onSignOut} onOpenPresets={() => setPresetsOpen(true)} presetsDisabled={albumBusy || albumOpening} />
     <VStack as="main" className="workspace">
       <Heading level={1} className="visually-hidden">앨범</Heading>
-      <AlbumGrid disabled={albumBusy || albumOpening || presetsLoading} createDisabled={albumBusy || albumOpening} changes={albumChanges} onChangeHandled={handleAlbumChange} onCreate={openNewEditor} onOpen={requestOpenAlbum} onDeleted={(id) => { if (photosRef.current.some((item) => item.albumId === id)) { photosRef.current = photosRef.current.map((item) => item.albumId === id ? { ...item, albumId: null, albumSavedSnapshot: undefined } : item); setPhotos(photosRef.current); savedSnapshot.current = null; } }} />
+      <AlbumGrid disabled={albumBusy || albumOpening || presetsLoading} createDisabled={albumBusy || albumOpening} changes={albumChanges} onChangeHandled={handleAlbumChange} onCreate={openNewEditor} onOpen={requestOpenAlbum} onDeleted={(id) => { if (photosRef.current.some((item) => item.albumId === id)) { photosRef.current = photosRef.current.map((item) => item.albumId === id ? { ...item, albumId: null, albumPublic: undefined, albumSavedSnapshot: undefined } : item); setPhotos(photosRef.current); savedSnapshot.current = null; } }} />
     </VStack>
     <Dialog className="editor-dialog" isOpen={editorOpen} onOpenChange={(open) => { if (!open) requestCloseEditor(); }} width="min(1400px, 96dvw)" maxHeight="var(--editor-dialog-height)" style={{ width: 'var(--editor-dialog-width)', maxWidth: 'var(--editor-dialog-width)', height: 'var(--editor-dialog-fixed-height, fit-content)', maxHeight: 'var(--editor-dialog-height)' }} purpose="info">
       <DialogHeader title="편집기" onOpenChange={(open) => { if (!open) requestCloseEditor(); }} />
@@ -436,7 +451,7 @@ function Editor({ onSignOut }: { onSignOut: () => void }) {
         </VStack>
       </Grid>
       </div>
-      <HStack className="export-bar"><SavePopover disabled={!photo || photoLoading || albumOpening || presetsLoading} photos={savePhotos} overwrite={photos.length > 0 && photos.every((item) => Boolean(item.albumId))} prepare={prepareSave} upload={saveToAlbum} onOpenChange={saveOpenChange} onAlbumComplete={finishAlbumSave} onError={(error) => setMessage(error == null ? '' : describeError(error, '저장하지 못했습니다. 다시 시도해 주세요.'))} /></HStack>
+      <HStack className="export-bar"><SavePopover disabled={!photo || photoLoading || albumOpening || presetsLoading} photos={savePhotos} overwrite={photos.length > 0 && photos.every((item) => Boolean(item.albumId))} publicAvailable={publicColumnAvailable()} prepare={prepareSave} upload={saveToAlbum} updatePublic={updateAlbumPublic} onOpenChange={saveOpenChange} onAlbumComplete={finishAlbumSave} onError={(error) => setMessage(error == null ? '' : describeError(error, '저장하지 못했습니다. 다시 시도해 주세요.'))} /></HStack>
       </div>
       {editorOpen && saveProgress && <div className="album-save-progress" role="status" aria-live="polite"><ProgressBar label={saveProgress.label} value={saveProgress.percent} hasValueLabel={!saveProgress.done && saveProgress.percent !== undefined} isIndeterminate={saveProgress.percent === undefined} variant={saveProgress.done ? 'success' : 'accent'} /></div>}
       <AlertDialog isOpen={Boolean(pendingOpenId) || pendingClose} onOpenChange={(open) => { if (!open) { setPendingClose(false); decideOpen(false); } }} title={pendingClose ? '편집기 닫기' : '사진 열기'} description="저장하지 않은 편집 내용이 사라집니다." actionLabel={pendingClose ? '닫기' : '열기'} cancelLabel="취소" onAction={() => { if (pendingClose) { setPendingClose(false); closeEditor(); } else decideOpen(true); }} />
@@ -504,9 +519,6 @@ export default function Home() {
   if (demo) { const Demo = demo.component; return <Demo count={demo.count} />; }
   if (authenticated) return <Editor onSignOut={() => { clearLogoCache(); setAuthenticated(false); setChecked(true); setAuthMessage(''); }} />;
   if (!checked) return null;
-  return <VStack as="main" className="login-screen">
-    <Heading level={1} className="wordmark"><img src="/filmstrip-logo.svg" alt="" width={20} height={20} />filmstrip.</Heading>
-    <Button label="Google로 로그인" variant="primary" size="lg" clickAction={signIn} />
-    <VStack role="status" aria-live="polite" className="login-status">{authMessage && <Banner status="error" title={authMessage} container="section" />}</VStack>
-  </VStack>;
+  // 비로그인(또는 허용되지 않은 계정)은 공개 사진만 보는 게스트 앨범
+  return <GuestAlbum onSignIn={signIn} authMessage={authMessage} />;
 }
