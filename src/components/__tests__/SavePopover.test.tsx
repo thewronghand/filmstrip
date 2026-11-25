@@ -1,7 +1,7 @@
 import { unzipSync } from 'fflate';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BatchStatusList, effectivePublic, firstSaveError, forgetSavedPublic, openingPublicChoice, openSaveRows, publicCheckboxDisabled, recordSavedPublic, rowsForPublicChange, runAlbumSaveQueue, runPublicOnlyUpdates, hasPrepared, initialSaveRows, readyToSave, restoreCancelledExports, rowsToPreRender, runAlbumOnlyQueue, runFileQueue, shouldCloseEditorAfterSave, shouldCloseFilePopover, updateSaveRow, type PreparedSave, type SavePhoto, type SaveRow } from '@/components/SavePopover';
+import { androidShareLabel, BatchStatusList, completeButtonLabel, effectivePublic, nextAndroidShareIds, releaseSharedPrepared, firstSaveError, forgetSavedPublic, openingPublicChoice, openSaveRows, publicCheckboxDisabled, recordSavedPublic, rowsForPublicChange, runAlbumSaveQueue, runPublicOnlyUpdates, hasPrepared, initialSaveRows, readyToSave, restoreCancelledExports, rowsToPreRender, runAlbumOnlyQueue, runFileQueue, shouldCloseEditorAfterSave, shouldCloseFilePopover, updateSaveRow, type PreparedSave, type SavePhoto, type SaveRow } from '@/components/SavePopover';
 import { editorSnapshot } from '@/lib/album-gallery';
 import { createExportBundle, startBatchSave, StreamingZip } from '@/lib/batch-export';
 import type { BatchStatus } from '@/lib/batch';
@@ -450,5 +450,62 @@ describe('public checkbox', () => {
     expect(effectivePublic(false, false)).toBe(true);
     expect(effectivePublic(true, false)).toBe(false);
     expect(effectivePublic(true, true)).toBe(true);
+  });
+});
+
+describe('phone share chunks', () => {
+  const targets = { album: false, file: true };
+  const ids = Array.from({ length: 25 }, (_, i) => `p${i}`);
+  it('pre-renders iOS shares ten at a time and moves to the next chunk after a share', () => {
+    let rows = ids.map(row);
+    const first = rowsToPreRender(rows, targets, true);
+    expect(first.map((item) => item.photo.id)).toEqual(ids.slice(0, 10));
+    rows = rows.map((item) => first.includes(item) ? preparedRow(item.photo.id) : item);
+    expect(rowsToPreRender(rows, targets, true)).toEqual([]);
+    expect(completeButtonLabel(rows, targets, true)).toBe('완료');
+    // 공유 후: 공유한 장은 내보냄 표시, 앨범 업로드가 없는 장은 준비 이미지를 놓는다
+    const shared = new Set(ids.slice(0, 10));
+    rows = releaseSharedPrepared(rows.map((item) => shared.has(item.photo.id) ? { ...item, exported: true } : item), shared, new Set());
+    expect(rows.filter(hasPrepared)).toHaveLength(0);
+    expect(rowsToPreRender(rows, targets, true).map((item) => item.photo.id)).toEqual(ids.slice(10, 20));
+    expect(completeButtonLabel(rows, targets, true)).toBe('다음 10장 공유');
+    rows = rows.map((item, index) => index < 20 ? { ...item, exported: true } : item);
+    expect(rowsToPreRender(rows, targets, true).map((item) => item.photo.id)).toEqual(ids.slice(20));
+    expect(completeButtonLabel(rows, targets, true)).toBe('다음 5장 공유');
+    expect(completeButtonLabel(rows, targets, false)).toBe('완료');
+    // 렌더에 실패한 장은 남은 장에서 뺀다
+    const withFailures = rows.map((item, index) => index >= 22 ? { ...item, render: 'failed' as const, renderError: '실패' } : item);
+    expect(completeButtonLabel(withFailures, targets, true)).toBe('다음 2장 공유');
+    expect(completeButtonLabel(withFailures.map((item, index) => index < 22 ? { ...item, exported: true } : item), targets, true)).toBe('완료');
+  });
+  it('keeps prepared images that the album upload still needs', () => {
+    const rows = [preparedRow('a'), preparedRow('b')].map((item) => ({ ...item, exported: true }));
+    const released = releaseSharedPrepared(rows, new Set(['a', 'b']), new Set(['a']));
+    expect(hasPrepared(released[0])).toBe(true);
+    expect(hasPrepared(released[1])).toBe(false);
+  });
+  it('does not re-render exported public-only rows', () => {
+    const exported = { ...row('a'), exported: true, render: 'done', upload: 'waiting', publicOnly: true, savedId: 'a' } as SaveRow;
+    expect(rowsToPreRender([exported, row('b')], { album: true, file: true }, true).map((item) => item.photo.id)).toEqual(['b']);
+  });
+  it('labels the Android share button per ten-photo chunk', () => {
+    const none = new Set<string>();
+    expect(nextAndroidShareIds(ids, none)).toEqual(ids.slice(0, 10));
+    expect(nextAndroidShareIds(ids, new Set(ids.slice(0, 20)))).toEqual(ids.slice(20));
+    expect(nextAndroidShareIds(ids, new Set(ids))).toEqual([]);
+    expect(androidShareLabel(ids.slice(0, 3), none, null)).toBe('공유');
+    expect(androidShareLabel(ids.slice(0, 3), none, 3)).toBe('공유 3장');
+    expect(androidShareLabel(ids, new Set(ids.slice(0, 10)), null)).toBe('다음 10장 공유 준비');
+    expect(androidShareLabel(ids, new Set(ids.slice(0, 20)), 5)).toBe('다음 5장 공유');
+    expect(androidShareLabel(ids, new Set(ids), null)).toBeNull();
+  });
+  it('retries Android photos that failed to render in the next chunk', () => {
+    // 첫 묶음에서 p3·p7 렌더 실패 → 공유된 8장만 기록
+    const shared = new Set(ids.slice(0, 10).filter((id) => id !== 'p3' && id !== 'p7'));
+    expect(nextAndroidShareIds(ids, shared)).toEqual(['p3', 'p7', ...ids.slice(10, 18)]);
+    // 마지막에 실패한 장만 남으면 다시 준비할 수 있다
+    const almost = new Set(ids.filter((id) => id !== 'p3'));
+    expect(nextAndroidShareIds(ids, almost)).toEqual(['p3']);
+    expect(androidShareLabel(ids, almost, null)).toBe('다음 1장 공유 준비');
   });
 });

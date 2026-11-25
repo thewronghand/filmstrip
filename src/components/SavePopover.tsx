@@ -8,9 +8,10 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { useEffect, useRef, useState } from 'react';
 import { ActionButton } from '@/components/ActionButton';
 import type { AlbumInputs, RenderedAlbumImages } from '@/lib/album';
-import { createExportBundle, createFileOutput, isMobileDevice, shouldPreRenderForShare, startBatchSave, uniqueExportNames } from '@/lib/batch-export';
+import { createExportBundle, createFileOutput, shouldPreRenderForShare, startBatchSave, uniqueExportNames } from '@/lib/batch-export';
 import { runSequential, type BatchStatus } from '@/lib/batch';
 import { describeError } from '@/lib/errors';
+import { canShareFiles, currentExportPlatform, downloadFilesSequentially, hasFileShare, isAbortError, SHARE_CHUNK_SIZE, type ExportPlatform } from '@/lib/export-platform';
 import { canCompleteSave, DEFAULT_SAVE_TARGETS, initialPublicChoice, readPublicChoice, readSaveTargets, writePublicChoice, writeSaveTargets, type ExportResult, type SaveTargets } from '@/lib/save-targets';
 import type { EditorSnapshot } from '@/lib/album-gallery';
 import type { PhotoTransform } from '@/lib/transform';
@@ -97,9 +98,37 @@ export function forgetSavedPublic(rows: readonly SaveRow[], photoId: string): Sa
   return rows.map((row) => row.photo.id === photoId ? { ...row, savedPublic: undefined } : row);
 }
 
-export function rowsToPreRender(rows: readonly SaveRow[], targets: SaveTargets, shareMode: boolean): SaveRow[] {
+// 공유 모드(iOS)는 한 번에 공유할 묶음(최대 10장)만 미리 렌더해 보관한다. 이미 준비된 장도 묶음 크기에 센다.
+export function rowsToPreRender(rows: readonly SaveRow[], targets: SaveTargets, shareMode: boolean, limit = SHARE_CHUNK_SIZE): SaveRow[] {
   if (!targets.file || !shareMode) return [];
-  return rows.filter((row) => !hasPrepared(row) && !(row.exported && (!targets.album || row.upload === 'done')));
+  const room = Math.max(0, limit - rows.filter(hasPrepared).length);
+  return rows.filter((row) => !hasPrepared(row) && !(row.exported && (!targets.album || row.upload === 'done' || row.publicOnly))).slice(0, room);
+}
+
+/** 공유 모드에서 이미 한 묶음 이상 공유했고 남은 장이 있으면 완료 버튼이 다음 묶음 공유가 된다. */
+export function completeButtonLabel(rows: readonly SaveRow[], targets: SaveTargets, shareMode: boolean): string {
+  if (!shareMode || !targets.file || !rows.some((row) => row.exported)) return '완료';
+  // 렌더에 실패한 장은 공유 묶음에 들어가지 않으므로 남은 장에서 뺀다
+  const remaining = rows.filter((row) => !row.exported && row.render !== 'failed').length;
+  return remaining ? `다음 ${Math.min(SHARE_CHUNK_SIZE, remaining)}장 공유` : '완료';
+}
+
+/** 공유한 장 중 앨범 업로드에 쓰지 않을 장은 준비된 이미지를 놓아 다음 묶음을 렌더할 자리를 만든다. */
+export function releaseSharedPrepared(rows: readonly SaveRow[], sharedIds: ReadonlySet<string>, uploadingIds: ReadonlySet<string>): SaveRow[] {
+  return rows.map((row) => sharedIds.has(row.photo.id) && !uploadingIds.has(row.photo.id) && row.prepared ? { ...row, prepared: undefined } : row);
+}
+
+/** Android '공유' 버튼: 아직 공유하지 않은 장 중 다음 묶음(최대 10장, 순서 유지). 렌더에 실패한 장은 공유된 것으로 치지 않아 다음 묶음에서 다시 시도한다. */
+export function nextAndroidShareIds(ids: readonly string[], shared: ReadonlySet<string>): string[] {
+  return ids.filter((id) => !shared.has(id)).slice(0, SHARE_CHUNK_SIZE);
+}
+
+export function androidShareLabel(ids: readonly string[], shared: ReadonlySet<string>, ready: number | null): string | null {
+  const next = nextAndroidShareIds(ids, shared);
+  const started = ids.some((id) => shared.has(id));
+  if (ready !== null) return started ? `다음 ${ready}장 공유` : `공유 ${ready}장`;
+  if (!next.length) return null;
+  return started ? `다음 ${next.length}장 공유 준비` : '공유';
 }
 
 export function readyToSave(rows: readonly SaveRow[], targets: SaveTargets, shareMode: boolean): boolean {
@@ -256,7 +285,15 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload: uplo
   const [rows, setRows] = useState<SaveRow[]>([]);
   const [shareCancelled, setShareCancelled] = useState(false);
   const [targets, setTargets] = useState<SaveTargets>(DEFAULT_SAVE_TARGETS);
-  const [mobile, setMobile] = useState(false);
+  const [platform, setPlatform] = useState<ExportPlatform>('desktop');
+  // Android 공유: 공유를 마친 장 수와 지금 공유할 준비가 된 파일(같은 클릭에서 share를 부르기 위해 미리 만든다)
+  const [androidShared, setAndroidShared] = useState<ReadonlySet<string>>(() => new Set());
+  const [androidFiles, setAndroidFiles] = useState<{ ids: string[]; files: File[] } | null>(null);
+  // 묶음 준비 중 렌더에 실패한 장 수(안내용, 그 장은 다음 묶음에서 다시 시도)
+  const [androidFailed, setAndroidFailed] = useState(0);
+  const androidSharedRef = useRef<ReadonlySet<string>>(new Set());
+  const androidFilesRef = useRef<{ ids: string[]; files: File[] } | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [shareMode, setShareMode] = useState(false);
   const [isPublic, setIsPublic] = useState(true);
   const publicRef = useRef(true);
@@ -328,13 +365,15 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload: uplo
     if (!next && busyRef.current) return;
     const current = ++generation.current;
     setOpen(next); onOpenChange(next); setShareCancelled(false); reportedError.current = null;
+    setAndroidShare(new Set(), null); setAndroidFailed(0); setSharing(false);
     if (!next) { updateRows(() => []); setWorking(false); return; }
     const selectedTargets = loadedTargets.current ? targets : readSaveTargets();
     if (!loadedTargets.current) { setTargets(selectedTargets); loadedTargets.current = true; }
     const nextPublic = effectivePublic(publicAvailable, openingPublicChoice(photos, readPublicChoice));
     publicRef.current = nextPublic; setIsPublic(nextPublic);
-    setMobile(isMobileDevice());
-    const nextShareMode = shouldPreRenderForShare(photos.length);
+    const nextPlatform = currentExportPlatform();
+    setPlatform(nextPlatform);
+    const nextShareMode = shouldPreRenderForShare(nextPlatform);
     setShareMode(nextShareMode);
     const initial = openSaveRows(photos, selectedTargets, nextPublic);
     updateRows(() => initial);
@@ -343,6 +382,65 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload: uplo
     if (preRender.length) void renderRows(preRender, current);
   }
   useEffect(() => { closeRef.current = () => changeOpen(false); });
+  function setAndroidShare(shared: ReadonlySet<string>, files: { ids: string[]; files: File[] } | null) {
+    androidSharedRef.current = shared; setAndroidShared(shared);
+    androidFilesRef.current = files; setAndroidFiles(files);
+  }
+  // Android: 다음 묶음을 렌더해 파일로 들고 있는다. 실패한 장은 빼고 알리며, 공유된 것으로 치지 않아 다음에 다시 시도한다. 공유는 다음 클릭에서 한다.
+  function prepareAndroidShare() {
+    if (busyRef.current || androidFilesRef.current) return;
+    const current = generation.current;
+    const allIds = rowsRef.current.map((row) => row.photo.id);
+    const nextIds = new Set(nextAndroidShareIds(allIds, androidSharedRef.current));
+    if (!nextIds.size) return;
+    const names = uniqueExportNames(rowsRef.current.map((row) => row.photo.name));
+    const chunk = rowsRef.current.map((row, index) => ({ row, name: names[index] })).filter(({ row }) => nextIds.has(row.photo.id));
+    setShareCancelled(false); setAndroidFailed(0);
+    setWorking(true, `이미지 만드는 중 (0/${chunk.length})`);
+    void (async () => {
+      const ready: { ids: string[]; files: File[] } = { ids: [], files: [] };
+      let failed = 0;
+      for (const [index, { row, name }] of chunk.entries()) {
+        if (generation.current !== current) return;
+        try {
+          ready.files.push(new File([(await prepare(row.photo)).images.rendered], name, { type: 'image/jpeg' }));
+          ready.ids.push(row.photo.id);
+        } catch (error) {
+          failed++;
+          if (generation.current === current) onError(new Error(saveFailureMessage(error, 'render')));
+        }
+        if (generation.current === current) setPhase(`이미지 만드는 중 (${index + 1}/${chunk.length})`);
+      }
+      if (generation.current !== current) return;
+      setAndroidFailed(failed);
+      // 모두 실패하면 준비된 파일 없이 둔다('공유'를 다시 누르면 같은 장을 다시 시도)
+      if (ready.files.length) setAndroidShare(androidSharedRef.current, ready);
+    })().finally(() => { if (generation.current === current) setWorking(false); });
+  }
+  function shareAndroid() {
+    const prepared = androidFilesRef.current;
+    if (!prepared || busyRef.current) return;
+    const { files } = prepared;
+    const current = generation.current;
+    // 공유(또는 폴백 다운로드)를 마친 장만 공유된 것으로 기록한다
+    const done = () => { if (generation.current === current) { setAndroidShare(new Set([...androidSharedRef.current, ...prepared.ids]), null); setAndroidFailed(0); } };
+    const download = () => downloadFilesSequentially(files.map((file) => ({ blob: file, name: file.name })), () => generation.current === current);
+    setShareCancelled(false);
+    let result: Promise<void>;
+    if (!canShareFiles(files)) result = download();
+    else {
+      try {
+        // 클릭과 같은 호출 스택에서, 어떤 await보다 먼저 호출한다
+        result = navigator.share({ files }).catch((error: unknown) => {
+          if (isAbortError(error)) { if (generation.current === current) setShareCancelled(true); throw error; }
+          return download();
+        });
+      } catch { result = download(); }
+    }
+    setSharing(true);
+    void result.then(done, () => { /* 취소: 같은 묶음을 다시 공유할 수 있게 둔다 */ })
+      .finally(() => { if (generation.current === current) setSharing(false); });
+  }
   function changeTarget(key: keyof SaveTargets, value: boolean) {
     const next = { ...targets, [key]: value };
     setTargets(next); writeSaveTargets(next);
@@ -427,13 +525,15 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload: uplo
     }
     const pendingUploadIds = rowsRef.current.filter((row) => hasPrepared(row) && row.upload !== 'done' && !row.publicOnly).map((row) => row.photo.id);
     const publicOnlyIds = targets.album ? rowsRef.current.filter((row) => row.publicOnly && row.upload !== 'done').map((row) => row.photo.id) : [];
-    const pendingExport = targets.file ? rowsRef.current.filter(hasPrepared).filter((row) => !row.exported) : [];
+    // 한 번에 공유하는 장은 최대 10장(남은 장은 다음 클릭에서)
+    const pendingExport = targets.file ? rowsRef.current.filter(hasPrepared).filter((row) => !row.exported).slice(0, SHARE_CHUNK_SIZE) : [];
     const bundle = pendingExport.length
       ? createExportBundle(pendingExport.map((row) => ({ name: row.photo.name, blob: row.prepared.images.rendered }))) : null;
     setShareCancelled(false);
     setWorking(true, targets.album ? '앨범에 저장 중...' : '내보내는 중...');
-    if (targets.file) updateRows((all) => all.map((row) => row.prepared ? { ...row, exported: true } : row));
     const pendingIds = new Set(pendingExport.map((row) => row.photo.id));
+    const uploadingIds = new Set(pendingUploadIds);
+    if (targets.file) updateRows((all) => all.map((row) => pendingIds.has(row.photo.id) ? { ...row, exported: true } : row));
     pendingExport.length = 0;
     let uploadPending = targets.album;
     // File을 만든 직후 같은 클릭 호출 스택에서 share를 호출하고, 그 다음 업로드를 시작한다.
@@ -444,13 +544,13 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload: uplo
         return upload(row.prepared);
       }, (id, status, _result, error) => {
         if (generation.current === current) updateStatus(id, 'upload', status, undefined, error, true);
-      }), () => { if (generation.current === current) setPhase('압축 마무리 중...'); });
+      }), () => { if (generation.current === current) setPhase('압축 마무리 중...'); }, platform, () => generation.current === current);
     void Promise.all([
       exportResult.then((result) => {
         if (result === 'cancelled') {
           updateRows((all) => restoreCancelledExports(all, pendingIds));
           setShareCancelled(true);
-        }
+        } else updateRows((all) => releaseSharedPrepared(all, pendingIds, uploadingIds));
         return result;
       }, (error) => {
         onError(error);
@@ -477,12 +577,14 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload: uplo
   const hasUploadFailure = rows.some((row) => row.upload === 'failed');
   const albumOnly = targets.album && !targets.file;
   const ready = readyToSave(rows, targets, shareMode);
+  // Android만: 파일 공유를 지원하면 '공유' 버튼(저장 대상 체크와 무관)
+  const androidLabel = platform === 'android' && hasFileShare() ? androidShareLabel(rows.map((row) => row.photo.id), androidShared, androidFiles?.files.length ?? null) : null;
 
   return <div ref={rootRef}><Popover label="저장" placement="above" alignment="end" width={340} isEnabled={!disabled || open} isOpen={open} onOpenChange={changeOpen} hasLightDismiss={false} hasEscapeDismiss={false} closeButtonLabel="닫기" content={<div ref={contentRef}><VStack className="save-options" gap={3}>
     <CheckboxInput label={overwrite ? '앨범에 덮어쓰기' : '앨범에 저장하기'} value={targets.album} isDisabled={busy} onChange={(value) => changeTarget('album', value)} />
     {publicAvailable && <CheckboxInput label="공개" value={isPublic} isDisabled={publicCheckboxDisabled(targets, busy)} onChange={changePublic} />}
     <CheckboxInput label="파일로 내보내기" value={targets.file} isDisabled={busy} onChange={(value) => changeTarget('file', value)} />
-    {mobile && rows.length > 10 && <Text as="p">10장이 넘으면 ZIP으로 받습니다.</Text>}
+    {shareMode && targets.file && rows.length > SHARE_CHUNK_SIZE && <Text as="p">{`${SHARE_CHUNK_SIZE}장씩 나눠 공유합니다.`}</Text>}
     <BatchStatusList rows={rows} albumOnly={albumOnly} streaming={targets.file && !shareMode} album={targets.album} />
     {busy && <div><Spinner size="sm" label={phase} /></div>}
     {shareCancelled && <Text as="p">공유가 취소됐습니다.</Text>}
@@ -490,7 +592,9 @@ export function SavePopover({ disabled, photos, overwrite, prepare, upload: uplo
     {albumOnly && (hasRenderFailure || hasUploadFailure) && <ActionButton label="실패한 장 다시 시도" isDisabled={busy} onClick={() => saveAlbumOnly(rowsRef.current.filter((row) => row.upload !== 'done' && (row.render === 'failed' || row.upload === 'failed' || row.publicOnly)).map((row) => row.photo.id))} />}
     {!albumOnly && hasRenderFailure && <ActionButton label="실패한 장 다시 시도" isDisabled={busy} onClick={() => { const failed = rowsRef.current.filter((row) => row.render === 'failed'); if (shareMode) void renderRows(failed, generation.current); else saveFiles(failed.map((row) => row.photo.id)); }} />}
     {!albumOnly && hasUploadFailure && <ActionButton label="실패한 앨범 저장 다시 시도" isDisabled={busy} onClick={complete} />}
-    <ActionButton label="완료" variant="primary" isDisabled={!canCompleteSave(targets, busy, ready)} onClick={complete} />
+    {androidFailed > 0 && <Text as="p">{`${androidFailed}장을 준비하지 못했습니다.`}</Text>}
+    {androidLabel && <ActionButton label={androidLabel} isDisabled={busy || sharing} onClick={androidFiles ? shareAndroid : prepareAndroidShare} />}
+    <ActionButton label={completeButtonLabel(rows, targets, shareMode)} variant="primary" isDisabled={!canCompleteSave(targets, busy || sharing, ready)} onClick={complete} />
   </VStack></div>}>
     <ActionButton label="저장" variant="primary" size="lg" isDisabled={disabled && !open} />
   </Popover></div>;

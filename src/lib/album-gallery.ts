@@ -1,4 +1,5 @@
 import { downloadBlob } from '@/lib/download';
+import { albumExportAction, canShareFiles, currentExportPlatform, downloadFilesSequentially, isAbortError, type AlbumExportIntent, type ExportPlatform } from '@/lib/export-platform';
 import type { AlbumInputs } from '@/lib/album';
 import { placeholderColumnAvailable } from '@/lib/album-placeholder';
 import { disablePublicColumn, isMissingPublicColumn, publicColumnAvailable, retryWithoutMissingColumns } from '@/lib/album-visibility';
@@ -192,15 +193,11 @@ export function renderedFilename(item: Pick<AlbumItem, 'id' | 'original_filename
   return `${Array.from(basename).slice(0, 90).join('')}-filmstrip.jpg`;
 }
 
-export function isMobileShareDevice(userAgent: string, platform: string, maxTouchPoints: number): boolean {
-  return /Android|iPhone|iPad|iPod/i.test(userAgent) || (platform === 'MacIntel' && maxTouchPoints > 1);
-}
-
-export interface PreparedShare { kind: 'share'; photoId: string; file: File; filename: string }
+/** 공유는 준비(다운로드)와 공유 호출을 나눈다 — 공유는 다음 클릭의 호출 스택에서 한다. photoIds·files는 같은 순서다. */
+export interface PreparedShare { kind: 'share'; photoIds: string[]; files: File[] }
 export type AlbumExportPreparation = PreparedShare | { kind: 'downloaded' };
 
-export async function prepareAlbumExport(item: AlbumItem, signal?: AbortSignal): Promise<AlbumExportPreparation> {
-  const filename = renderedFilename(item);
+async function fetchAlbumFile(item: AlbumItem, filename: string, signal?: AbortSignal): Promise<File> {
   const { urls } = await requestDownloadUrls([item.rendered_key], filename);
   if (signal?.aborted) throw new DOMException('취소되었습니다.', 'AbortError');
   const url = urls.find((entry) => entry.key === item.rendered_key)?.url;
@@ -209,24 +206,52 @@ export async function prepareAlbumExport(item: AlbumItem, signal?: AbortSignal):
   if (!response.ok) throw new Error('이미지를 불러오지 못했습니다.');
   const blob = await response.blob();
   if (signal?.aborted) throw new DOMException('취소되었습니다.', 'AbortError');
-  const file = new File([blob], filename, { type: 'image/jpeg' });
-  let canShare = false;
-  if (isMobileShareDevice(navigator.userAgent, navigator.platform, navigator.maxTouchPoints) && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
-    try { canShare = navigator.canShare({ files: [file] }); } catch { /* 파일 공유를 지원하지 않으면 다운로드한다. */ }
+  return new File([blob], filename, { type: 'image/jpeg' });
+}
+
+/** 공유 묶음(최대 10장)을 차례로 받는다. 한 장이라도 못 받으면 멈춘다. */
+export async function prepareAlbumShareBatch(items: readonly AlbumItem[], names: readonly string[], signal?: AbortSignal, onProgress?: (done: number) => void): Promise<AlbumExportPreparation> {
+  const { urls } = await requestDownloadUrls(items.map((item) => item.rendered_key));
+  const urlByKey = new Map(urls.map((entry) => [entry.key, entry.url]));
+  const files: File[] = [];
+  for (const [index, item] of items.entries()) {
+    try {
+      const url = urlByKey.get(item.rendered_key);
+      if (!url) throw new Error('이미지 주소를 불러오지 못했습니다.');
+      const response = await fetch(url, { cache: 'no-store', signal });
+      if (!response.ok) throw new Error('이미지를 불러오지 못했습니다.');
+      files.push(new File([await response.blob()], names[index], { type: 'image/jpeg' }));
+    } catch (failure) {
+      if (signal?.aborted) throw failure;
+      throw new Error(`${items.length}장 중 ${index + 1}번째 사진을 받지 못했습니다.`);
+    }
+    onProgress?.(index + 1);
   }
-  if (canShare) return { kind: 'share', photoId: item.id, file, filename };
-  downloadBlob(blob, filename);
+  if (signal?.aborted) throw new DOMException('취소되었습니다.', 'AbortError');
+  if (canShareFiles(files)) return { kind: 'share', photoIds: items.map((item) => item.id), files };
+  await downloadFilesSequentially(files.map((file) => ({ blob: file, name: file.name })), () => !signal?.aborted);
   return { kind: 'downloaded' };
 }
 
-export function sharePreparedPhoto(prepared: PreparedShare): Promise<'shared' | 'downloaded' | 'cancelled'> {
-  function fallback(error: unknown): 'downloaded' | 'cancelled' {
-    if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return 'cancelled';
-    downloadBlob(prepared.file, prepared.filename);
+/** 단건 내보내기. intent는 Android에서만 갈린다('저장'은 바로 다운로드, '공유'는 공유 준비). */
+export async function prepareAlbumExport(item: AlbumItem, signal?: AbortSignal, intent: AlbumExportIntent = 'share', platform: ExportPlatform = currentExportPlatform()): Promise<AlbumExportPreparation> {
+  const filename = renderedFilename(item);
+  const file = await fetchAlbumFile(item, filename, signal);
+  // 공유를 지원하지 않으면 다운로드한다
+  if (albumExportAction(platform, intent) === 'share' && canShareFiles([file])) return { kind: 'share', photoIds: [item.id], files: [file] };
+  downloadBlob(file, filename);
+  return { kind: 'downloaded' };
+}
+
+/** 준비된 사진을 공유한다. 취소 외의 실패는 JPEG를 한 장씩 받는다(폰에서도 ZIP 없음). isActive가 거짓이 되면 남은 다운로드를 멈춘다. */
+export function sharePreparedPhoto(prepared: PreparedShare, isActive: () => boolean = () => true): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  async function fallback(error: unknown): Promise<'downloaded' | 'cancelled'> {
+    if (isAbortError(error)) return 'cancelled';
+    await downloadFilesSequentially(prepared.files.map((file) => ({ blob: file, name: file.name })), isActive);
     return 'downloaded';
   }
   try {
     // 클릭 처리 중 동기적으로 호출해 브라우저의 사용자 제스처를 유지한다.
-    return navigator.share({ files: [prepared.file] }).then(() => 'shared' as const, fallback);
-  } catch (error) { return Promise.resolve(fallback(error)); }
+    return navigator.share({ files: prepared.files }).then(() => 'shared' as const, fallback);
+  } catch (error) { return fallback(error); }
 }

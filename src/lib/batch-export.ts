@@ -1,7 +1,7 @@
-// 폰 공유(최대 10장)만 완성 JPEG를 미리 렌더해 보관하고, ZIP·앨범은 한 장씩 처리한다.
+// iOS 공유(10장 단위)만 완성 JPEG를 미리 렌더해 보관하고, 파일·앨범은 한 장씩 처리한다. ZIP은 데스크톱 여러 장만.
 import { Zip, ZipPassThrough } from 'fflate';
-import { isMobileShareDevice } from '@/lib/album-gallery';
 import { downloadBlob } from '@/lib/download';
+import { createSpacedDownloader, currentExportPlatform, downloadFilesSequentially, fileOutputMode, hasFileShare, isAbortError, SHARE_CHUNK_SIZE, type ExportPlatform } from '@/lib/export-platform';
 import type { ExportResult, SaveTargets } from '@/lib/save-targets';
 import type { ZipRequest, ZipResponse } from '@/lib/zip.worker';
 
@@ -34,12 +34,9 @@ export function createExportBundle(images: readonly ExportImage[]): ExportBundle
   return { files: images.map((image, i) => new File([image.blob], names[i], { type: 'image/jpeg' })), zipName: zipFilename() };
 }
 
-export function isMobileDevice(): boolean {
-  return isMobileShareDevice(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
-}
-
-export function shouldPreRenderForShare(count: number): boolean {
-  return isMobileDevice() && count <= 10 && typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+/** 편집기 저장에서 공유 시트를 쓰는 경우: iOS + 파일 공유 지원. 장수와 무관하게 10장씩 미리 렌더한다. */
+export function shouldPreRenderForShare(platform: ExportPlatform = currentExportPlatform()): boolean {
+  return platform === 'ios' && hasFileShare();
 }
 
 /** 완성된 ZIP 청크만 보관한다. 워커 실패 시 이 청크의 JPEG 바이트를 이용해 메인에서 이어 만든다. */
@@ -174,18 +171,20 @@ export class StreamingZip {
   dispose() { this.stopWorker(); this.chunks = []; this.entries = []; this.zip = null; this.payload = null; }
 }
 
-export async function createFileOutput(photoCount: number, isActive: () => boolean = () => true): Promise<{
+export async function createFileOutput(photoCount: number, isActive: () => boolean = () => true, platform: ExportPlatform = currentExportPlatform()): Promise<{
   add: (name: string, blob: Blob) => Promise<void>;
   finish: (onCompress?: () => void) => Promise<void>;
   dispose: () => void;
 }> {
-  const zip = photoCount > 1 ? await StreamingZip.create() : null;
+  const zip = fileOutputMode(platform, photoCount) === 'zip' ? await StreamingZip.create() : null;
+  // 폰은 JPEG를 한 장씩, 앞 다운로드와 간격을 두고 받는다
+  const download = createSpacedDownloader();
   let added = 0;
   return {
     async add(name, blob) {
       if (!isActive()) return;
       if (zip) await zip.add(name, blob);
-      else downloadBlob(blob, name);
+      else if (!(await download(blob, name, isActive))) return;
       if (isActive()) added++;
     },
     async finish(onCompress) {
@@ -199,8 +198,13 @@ export async function createFileOutput(photoCount: number, isActive: () => boole
   };
 }
 
-async function downloadBundle(bundle: ExportBundle, onCompress?: () => void): Promise<ExportResult> {
+async function downloadBundle(bundle: ExportBundle, platform: ExportPlatform, onCompress?: () => void, isActive: () => boolean = () => true): Promise<ExportResult> {
   if (bundle.files.length === 1) { downloadBlob(bundle.files[0], bundle.files[0].name); return 'downloaded'; }
+  if (fileOutputMode(platform, bundle.files.length) === 'jpeg') {
+    // 팝오버가 닫히면 남은 다운로드를 멈춘다
+    await downloadFilesSequentially(bundle.files.map((file) => ({ blob: file, name: file.name })), isActive);
+    return 'downloaded';
+  }
   const zip = await StreamingZip.create();
   try {
     for (const file of bundle.files) await zip.add(file.name, file);
@@ -211,10 +215,10 @@ async function downloadBundle(bundle: ExportBundle, onCompress?: () => void): Pr
 }
 
 /** 클릭 처리 중 호출: 공유 또는 다운로드를 시작한 다음 앨범 업로드를 시작한다. */
-export function startBatchSave<T>(targets: SaveTargets, bundle: ExportBundle | null, uploadAlbum: () => Promise<T>, onCompress?: () => void): {
+export function startBatchSave<T>(targets: SaveTargets, bundle: ExportBundle | null, uploadAlbum: () => Promise<T>, onCompress?: () => void, platform: ExportPlatform = currentExportPlatform(), isActive: () => boolean = () => true): {
   exportResult: Promise<ExportResult>; albumResult: Promise<T> | null;
 } {
-  const exportResult = targets.file && bundle ? exportBatch(bundle, onCompress) : Promise.resolve('skipped' as const);
+  const exportResult = targets.file && bundle ? exportBatch(bundle, onCompress, platform, isActive) : Promise.resolve('skipped' as const);
   let albumResult: Promise<T> | null = null;
   if (targets.album) {
     try { albumResult = uploadAlbum(); } catch (error) { albumResult = Promise.reject(error); }
@@ -222,14 +226,15 @@ export function startBatchSave<T>(targets: SaveTargets, bundle: ExportBundle | n
   return { exportResult, albumResult };
 }
 
-export function exportBatch(bundle: ExportBundle, onCompress?: () => void): Promise<ExportResult> {
-  const download = () => downloadBundle(bundle, onCompress);
+// 공유 실패(취소 제외) 폴백: 데스크톱은 여러 장 ZIP, 폰은 JPEG 개별 다운로드
+export function exportBatch(bundle: ExportBundle, onCompress?: () => void, platform: ExportPlatform = currentExportPlatform(), isActive: () => boolean = () => true): Promise<ExportResult> {
+  const download = () => downloadBundle(bundle, platform, onCompress, isActive);
   const fallback = (error: unknown): Promise<ExportResult> => {
-    if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return Promise.resolve('cancelled');
+    if (isAbortError(error)) return Promise.resolve('cancelled');
     return download();
   };
   let canShare = false;
-  if (shouldPreRenderForShare(bundle.files.length)) {
+  if (shouldPreRenderForShare(platform) && bundle.files.length <= SHARE_CHUNK_SIZE) {
     try { canShare = navigator.canShare({ files: bundle.files }); } catch { /* 파일로 받는다. */ }
   }
   if (canShare) {

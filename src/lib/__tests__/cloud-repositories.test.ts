@@ -14,7 +14,7 @@ vi.mock('@/lib/frame', () => ({ drawFrame: mocks.drawFrame }));
 vi.mock('@/lib/font', () => ({ loadFrameFonts: mocks.loadFrameFonts }));
 
 import { loadAlbumPhoto, prepareAlbumPhoto, saveAlbumPhoto, type AlbumInputs, type RenderedAlbumImages } from '@/lib/album';
-import { albumPhotoLabel, deleteAlbumPhoto, editorSnapshot, hasUnsavedEdits, initialAlbumPages, isMobileShareDevice, markAlbumPhotoSaved, prepareAlbumExport, readAlbumPage, reduceAlbumPages, renderedFilename, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumItem, type AlbumTrackedPhoto } from '@/lib/album-gallery';
+import { albumPhotoLabel, deleteAlbumPhoto, editorSnapshot, hasUnsavedEdits, initialAlbumPages, markAlbumPhotoSaved, prepareAlbumExport, prepareAlbumShareBatch, readAlbumPage, reduceAlbumPages, renderedFilename, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumItem, type AlbumTrackedPhoto } from '@/lib/album-gallery';
 import { createExportBundle, StreamingZip } from '@/lib/batch-export';
 import { deriveSlots, type FrameSlots } from '@/lib/slots';
 import { cameraFromRow, cameraToRow, filmFromRow, filmToRow, logoFromRow, logoToRow } from '@/lib/preset-mapping';
@@ -521,7 +521,9 @@ describe('album gallery', () => {
     share.mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'));
     expect(await sharePreparedPhoto(prepared)).toBe('cancelled');
     expect(mocks.download).not.toHaveBeenCalled();
-    expect(isMobileShareDevice('Desktop Safari', 'MacIntel', 5)).toBe(true);
+    // iPadOS 데스크톱 모드(MacIntel + 터치)도 공유
+    vi.stubGlobal('navigator', { userAgent: 'Desktop Safari', platform: 'MacIntel', maxTouchPoints: 5, canShare: () => true, share });
+    expect((await prepareAlbumExport(item)).kind).toBe('share');
   });
 
   it('falls back to download when the prepared share loses activation', async () => {
@@ -531,7 +533,48 @@ describe('album gallery', () => {
     const prepared = await prepareAlbumExport(item);
     if (prepared.kind !== 'share') throw new Error('공유 준비 실패');
     expect(await sharePreparedPhoto(prepared)).toBe('downloaded');
-    expect(mocks.download).toHaveBeenCalledWith(prepared.file, '원본-filmstrip.jpg');
+    expect(mocks.download).toHaveBeenCalledWith(prepared.files[0], '원본-filmstrip.jpg');
+  });
+
+  it('on Android downloads the JPEG for save and prepares a share only for share', async () => {
+    files.set(item.rendered_key, new Blob(['image'], { type: 'image/jpeg' }));
+    const share = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-S928N) Chrome/131', platform: 'Linux armv8l', maxTouchPoints: 5, canShare: () => true, share });
+    expect(await prepareAlbumExport(item, undefined, 'save')).toEqual({ kind: 'downloaded' });
+    expect(mocks.download).toHaveBeenCalledOnce();
+    const prepared = await prepareAlbumExport(item, undefined, 'share');
+    expect(prepared.kind).toBe('share');
+    expect(mocks.download).toHaveBeenCalledOnce(); expect(share).not.toHaveBeenCalled();
+    // iOS는 intent와 무관하게 공유
+    vi.stubGlobal('navigator', { userAgent: 'iPhone', platform: 'iPhone', maxTouchPoints: 5, canShare: () => true, share });
+    expect((await prepareAlbumExport(item, undefined, 'save')).kind).toBe('share');
+  });
+
+  it('prepares a share batch and downloads each JPEG separately when the share fails', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const items = ['a', 'b', 'c'].map((id) => ({ ...item, id, rendered_key: `rendered/${id}` }));
+    for (const entry of items) files.set(entry.rendered_key, new Blob([entry.id], { type: 'image/jpeg' }));
+    const share = vi.fn().mockRejectedValue(new DOMException('not permitted', 'NotAllowedError'));
+    vi.stubGlobal('navigator', { userAgent: 'iPhone', platform: 'iPhone', maxTouchPoints: 5, canShare: () => true, share });
+    const prepared = await prepareAlbumShareBatch(items, ['a.jpg', 'b.jpg', 'c.jpg']);
+    if (prepared.kind !== 'share') throw new Error('공유 준비 실패');
+    expect(prepared.photoIds).toEqual(['a', 'b', 'c']);
+    expect(prepared.files.map((file) => file.name)).toEqual(['a.jpg', 'b.jpg', 'c.jpg']);
+    const result = sharePreparedPhoto(prepared);
+    expect(share).toHaveBeenCalledWith({ files: prepared.files });
+    await vi.runAllTimersAsync();
+    expect(await result).toBe('downloaded');
+    expect(mocks.download.mock.calls.map((call) => call[1])).toEqual(['a.jpg', 'b.jpg', 'c.jpg']);
+    // 언마운트(isActive 거짓) 뒤에는 남은 장을 받지 않는다
+    mocks.download.mockClear();
+    let active = true;
+    const stopped = sharePreparedPhoto(prepared, () => active);
+    await vi.advanceTimersByTimeAsync(0);
+    active = false;
+    await vi.runAllTimersAsync();
+    expect(await stopped).toBe('downloaded');
+    expect(mocks.download).toHaveBeenCalledOnce();
+    vi.useRealTimers();
   });
 
   it('falls back to a download when a mobile file share is unsupported', async () => {

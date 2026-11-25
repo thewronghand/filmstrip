@@ -35,7 +35,7 @@ const narrowSnapshot = () => window.matchMedia(NARROW_QUERY).matches;
 const serverNarrowSnapshot = () => false;
 const NARROW_COLUMNS = new Set(['thumbnail', 'name', 'taken']);
 
-function ListThumbnail({ item, url, label, disabled, onView, onImageError, onImageLoad }: { item: AlbumItem; url?: string; label: string; disabled: boolean; onView: () => void; onImageError: () => void; onImageLoad: (image: HTMLImageElement) => void }) {
+function ListThumbnail({ item, url, disabled, onView, onImageError, onImageLoad }: { item: AlbumItem; url?: string; disabled: boolean; onView: () => void; onImageError: () => void; onImageLoad: (image: HTMLImageElement) => void }) {
   // 격자 타일과 같이: CORS 응답을 못 받으면 일반 이미지로 다시 보여 준다
   const [nonCorsUrls, setNonCorsUrls] = useState<Set<string>>(() => new Set());
   const nonCors = url ? nonCorsUrls.has(url) : false;
@@ -56,7 +56,7 @@ export function AlbumList({ items, urls, cameras, films, selected, onSelectedCha
 
   const columns = (() => {
     const all: TableColumn<AlbumListRow>[] = [
-      { key: 'thumbnail', header: <span className="visually-hidden">썸네일</span>, width: pixel(64), resizable: false, renderCell: (row) => <ListThumbnail item={row.item} url={urls[row.item.thumbnail_key]} label={albumPhotoLabel(row.item)} disabled={disabled} onView={() => onView(row.item)} onImageError={() => onImageError(row.item)} onImageLoad={(image) => onImageLoad(row.item, image)} /> },
+      { key: 'thumbnail', header: <span className="visually-hidden">썸네일</span>, width: pixel(64), resizable: false, renderCell: (row) => <ListThumbnail item={row.item} url={urls[row.item.thumbnail_key]} disabled={disabled} onView={() => onView(row.item)} onImageError={() => onImageError(row.item)} onImageLoad={(image) => onImageLoad(row.item, image)} /> },
       { key: 'name', header: '파일명', width: proportional(2, { minWidth: 120 }), renderCell: (row) => {
         const label = albumPhotoLabel(row.item);
         return <button type="button" className="album-list-name" aria-label={`앨범 사진 보기: ${label}${row.item.is_public ? '' : ' (비공개)'}`} disabled={disabled} onClick={() => onView(row.item)}>{label}</button>;

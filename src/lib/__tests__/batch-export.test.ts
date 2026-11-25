@@ -171,16 +171,43 @@ describe('streaming ZIP creation', () => {
 });
 
 describe('batch export', () => {
-  it('pre-renders only for phone sharing with both functions and at most ten photos', () => {
+  it('pre-renders for sharing only on iOS with both share functions', () => {
     const share = vi.fn(() => Promise.resolve()); const canShare = vi.fn(() => true);
     device('iPhone', share, canShare);
-    expect(shouldPreRenderForShare(1)).toBe(true);
-    expect(shouldPreRenderForShare(10)).toBe(true);
-    expect(shouldPreRenderForShare(11)).toBe(false);
+    expect(shouldPreRenderForShare()).toBe(true);
     expect(canShare).not.toHaveBeenCalled();
-    device('iPhone', undefined, canShare); expect(shouldPreRenderForShare(2)).toBe(false);
-    device('iPhone', share, undefined); expect(shouldPreRenderForShare(2)).toBe(false);
-    device('Macintosh', share, canShare); expect(shouldPreRenderForShare(2)).toBe(false);
+    device('iPhone', undefined, canShare); expect(shouldPreRenderForShare()).toBe(false);
+    device('iPhone', share, undefined); expect(shouldPreRenderForShare()).toBe(false);
+    device('Macintosh', share, canShare); expect(shouldPreRenderForShare()).toBe(false);
+    // Android는 공유 시트에 저장 항목이 없어 '파일로 내보내기'를 다운로드로 한다
+    device('Linux; Android 14', share, canShare); expect(shouldPreRenderForShare()).toBe(false);
+  });
+  it.each(['android', 'ios'] as const)('never builds a ZIP on %s and spaces the JPEG downloads', async (platform) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const create = vi.spyOn(StreamingZip, 'create');
+    const output = await createFileOutput(3, () => true, platform);
+    const blobs = [0, 1, 2].map((index) => new Blob([`${index}`], { type: 'image/jpeg' }));
+    await output.add('a.jpg', blobs[0]);
+    expect(mocks.downloadBlob).toHaveBeenCalledTimes(1);
+    const second = output.add('b.jpg', blobs[1]);
+    await vi.advanceTimersByTimeAsync(399);
+    expect(mocks.downloadBlob).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1); await second;
+    expect(mocks.downloadBlob).toHaveBeenCalledTimes(2);
+    const third = output.add('c.jpg', blobs[2]);
+    await vi.advanceTimersByTimeAsync(400); await third;
+    await output.finish(); output.dispose();
+    expect(create).not.toHaveBeenCalled();
+    expect(mocks.downloadBlob.mock.calls).toEqual([[blobs[0], 'a.jpg'], [blobs[1], 'b.jpg'], [blobs[2], 'c.jpg']]);
+  });
+  it('keeps the desktop ZIP for several photos', async () => {
+    const create = vi.spyOn(StreamingZip, 'create');
+    const output = await createFileOutput(2, () => true, 'desktop');
+    await output.add('a.jpg', new Blob(['a'])); await output.add('b.jpg', new Blob(['b']));
+    await output.finish(); output.dispose();
+    expect(create).toHaveBeenCalledOnce();
+    expect(mocks.downloadBlob).toHaveBeenCalledOnce();
+    expect(mocks.downloadBlob.mock.calls[0][1]).toMatch(/\.zip$/);
   });
   it.each([1, 10])('shares %i phone files synchronously before album upload', async (count) => {
     const calls: string[] = []; let tick = false;
@@ -202,16 +229,42 @@ describe('batch export', () => {
     expect(mocks.downloadBlob).toHaveBeenCalledWith(one.files[0], one.files[0].name);
     expect(share).not.toHaveBeenCalled();
   });
-  it('builds a ZIP when canShare rejects the files or a share fails', async () => {
+  it('downloads each JPEG instead of a ZIP on a phone when canShare rejects the files or a share fails', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const create = vi.spyOn(StreamingZip, 'create');
     const share = vi.fn(() => Promise.reject(new DOMException('denied', 'NotAllowedError')));
     device('iPhone', share, vi.fn(() => false));
     const bundle = createExportBundle([{ name: 'one.jpg', blob: new Blob(['first']) }, { name: 'two.jpg', blob: new Blob(['second']) }]);
-    expect(await exportBatch(bundle)).toBe('downloaded');
+    const first = exportBatch(bundle);
+    await vi.runAllTimersAsync();
+    expect(await first).toBe('downloaded');
     expect(share).not.toHaveBeenCalled();
     device('iPhone', share, vi.fn(() => true));
-    expect(await exportBatch(bundle)).toBe('downloaded');
+    const second = exportBatch(bundle);
+    await vi.runAllTimersAsync();
+    expect(await second).toBe('downloaded');
     expect(share).toHaveBeenCalledOnce();
-    expect(mocks.downloadBlob).toHaveBeenCalledTimes(2);
+    expect(create).not.toHaveBeenCalled();
+    expect(mocks.downloadBlob.mock.calls.map((call) => call[1])).toEqual(['one-filmstrip.jpg', 'two-filmstrip.jpg', 'one-filmstrip.jpg', 'two-filmstrip.jpg']);
+  });
+  it('stops the remaining phone fallback downloads when the save becomes inactive', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    device('iPhone', vi.fn(() => Promise.reject(new DOMException('denied', 'NotAllowedError'))), vi.fn(() => true));
+    let active = true;
+    const result = exportBatch(makeBundle(3), undefined, 'ios', () => active);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.downloadBlob).toHaveBeenCalledTimes(1);
+    active = false;
+    await vi.runAllTimersAsync();
+    expect(await result).toBe('downloaded');
+    expect(mocks.downloadBlob).toHaveBeenCalledTimes(1);
+  });
+  it('builds a ZIP on desktop when the share fallback downloads several photos', async () => {
+    const create = vi.spyOn(StreamingZip, 'create');
+    device('Windows', vi.fn(), vi.fn(() => true));
+    expect(await exportBatch(makeBundle(2))).toBe('downloaded');
+    expect(create).toHaveBeenCalledOnce();
+    expect(mocks.downloadBlob.mock.calls[0][1]).toBe('filmstrip-test.zip');
   });
   it('treats AbortError as cancellation and continues the album upload', async () => {
     device('iPhone', vi.fn(() => Promise.reject(new DOMException('cancelled', 'AbortError'))), vi.fn(() => true));

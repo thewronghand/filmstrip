@@ -9,6 +9,7 @@ import { ActionButton } from '@/components/ActionButton';
 import { albumPhotoLabel, type AlbumItem } from '@/lib/album-gallery';
 import { publicColumnAvailable } from '@/lib/album-visibility';
 import { describeError } from '@/lib/errors';
+import { singleExportButtons, type AlbumExportIntent, type ExportPlatform } from '@/lib/export-platform';
 import { requestDisplayUrl } from '@/lib/storage';
 
 interface Props {
@@ -19,13 +20,17 @@ interface Props {
   transfer: ReactNode;
   onClose: () => void;
   onEdit: () => void;
-  onExport: () => void;
+  platform: ExportPlatform;
+  /** 파일 공유 지원 여부(Android '공유' 버튼 표시) */
+  fileShare: boolean;
+  /** Android는 '저장'(save)·'공유'(share)를 나누고, 그 밖에는 '내보내기' 하나(share — 데스크톱은 다운로드) */
+  onExport: (intent: AlbumExportIntent) => void;
   onDelete: () => void;
   /** 공개 여부를 즉시 저장한다. 실패하면 거부된 Promise를 돌려준다. */
   onPublicChange: (isPublic: boolean) => Promise<void>;
 }
 
-export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, onClose, onEdit, onExport, onDelete, onPublicChange }: Props) {
+export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, platform, fileShare, onClose, onEdit, onExport, onDelete, onPublicChange }: Props) {
   const [renderedUrl, setRenderedUrl] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [loadedThumbnail, setLoadedThumbnail] = useState('');
@@ -36,6 +41,7 @@ export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, onC
   const [publicError, setPublicError] = useState('');
   const isPublic = pendingPublic ?? item.is_public;
   const label = albumPhotoLabel(item);
+  const exportButtons = singleExportButtons(platform, fileShare);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,7 +77,8 @@ export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, onC
     <div className="album-detail-actions">
       {publicColumnAvailable() && <span className="album-detail-public"><Switch label="공개" value={isPublic} isLoading={pendingPublic !== null} isDisabled={disabled || pendingPublic !== null} onChange={(value) => { void changePublic(value); }} /></span>}
       <ActionButton label="편집" variant="primary" isDisabled={disabled} onClick={onEdit} />
-      <ActionButton label="내보내기" isDisabled={disabled} onClick={onExport} />
+      {exportButtons ? exportButtons.map((intent) => <ActionButton key={intent} label={intent === 'save' ? '저장' : '공유'} isDisabled={disabled} onClick={() => onExport(intent)} />)
+        : <ActionButton label="내보내기" isDisabled={disabled} onClick={() => onExport('share')} />}
       <ActionButton label="삭제" isDisabled={disabled} onClick={onDelete} />
     </div>
   </Dialog>;

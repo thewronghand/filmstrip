@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowDownTrayIcon, ArrowUpRightIcon, ListBulletIcon, LockClosedIcon, PlusIcon, Squares2X2Icon, TrashIcon } from '@heroicons/react/24/outline';
+import { ArrowDownTrayIcon, ArrowUpOnSquareIcon, ArrowUpRightIcon, ListBulletIcon, LockClosedIcon, PlusIcon, Squares2X2Icon, TrashIcon } from '@heroicons/react/24/outline';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Banner } from '@astryxdesign/core/Banner';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -14,11 +14,12 @@ import { ActionButton } from '@/components/ActionButton';
 import { AlbumDetail } from '@/components/AlbumDetail';
 import { AlbumList } from '@/components/AlbumList';
 import { CollageGrid } from '@/components/CollageGrid';
-import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type AlbumPages, type AlbumPagesAction, type PreparedShare, updateAlbumPhotoPublic } from '@/lib/album-gallery';
+import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, prepareAlbumShareBatch, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type AlbumPages, type AlbumPagesAction, type PreparedShare, updateAlbumPhotoPublic } from '@/lib/album-gallery';
 import { bulkDeleteFailureMessage, bulkDownloadNames, deleteSequentially, pruneSelection, readAlbumViewMode, writeAlbumViewMode, type AlbumViewMode } from '@/lib/album-list';
 import { backfillAlbumPlaceholder } from '@/lib/album-placeholder';
 import { createFileOutput } from '@/lib/batch-export';
 import { describeError } from '@/lib/errors';
+import { afterShareOutcome, bulkExportActions, currentExportPlatform, hasFileShare, SHARE_CHUNK_SIZE, singleExportButtons, type AlbumExportIntent, type ExportPlatform } from '@/lib/export-platform';
 import { albumPageLayoutPhotos, CREATE_TILE_ID } from '@/lib/layouts/collage';
 import type { LayoutPhoto } from '@/lib/layouts/types';
 import type { Camera, Film } from '@/lib/models';
@@ -52,17 +53,26 @@ export function reduceOrderedAlbumPages(state: AlbumPages, action: OrderedAlbumA
   const items = [...others.slice(0, position), action.item, ...others.slice(position)];
   return { ...next, pages: [{ ...first, items }, ...next.pages.slice(1)] };
 }
+export function shareReadyText(count: number, chunkIndex: number): string {
+  if (chunkIndex > 0) return `다음 ${count}장을 공유할 준비가 됐습니다.`;
+  return count > 1 ? `${count}장을 공유할 준비가 됐습니다.` : '사진을 공유할 준비가 됐습니다.';
+}
+/** 공유 준비가 만료돼 비울 때, 남은 묶음이 있었으면 안내한다(지금 묶음 + 남은 묶음 장수). */
+export function expiredShareNotice(preparedCount: number, queuedCount: number): string | null {
+  return queuedCount > 0 ? `남은 ${preparedCount + queuedCount}장 공유가 취소됐습니다.` : null;
+}
 const SHARE_READY_MS = 2 * 60 * 1000;
 const THUMBNAIL_RENEW_MS = 55 * 60 * 1000;
 
-export function Tile({ item, url, disabled, onView, onOpen, onExport, onDelete, onImageError, onImageLoad }: {
-  item: AlbumItem; url?: string; disabled: boolean; onView: () => void; onOpen: () => void; onExport: () => void; onDelete: () => void; onImageError: () => void; onImageLoad: (image: HTMLImageElement) => void;
+export function Tile({ item, url, disabled, platform = 'desktop', fileShare = false, onView, onOpen, onExport, onDelete, onImageError, onImageLoad }: {
+  item: AlbumItem; url?: string; disabled: boolean; platform?: ExportPlatform; fileShare?: boolean; onView: () => void; onOpen: () => void; onExport: (intent: AlbumExportIntent) => void; onDelete: () => void; onImageError: () => void; onImageLoad: (image: HTMLImageElement) => void;
 }) {
   const [visibleImage, setVisibleImage] = useState<{ url: string; renewed: boolean } | null>(null);
   const [nonCorsUrls, setNonCorsUrls] = useState<Set<string>>(() => new Set());
   const visibleUrl = visibleImage?.url ?? '';
   const label = albumPhotoLabel(item);
   const sources = [visibleUrl, url && url !== visibleUrl ? url : ''].filter(Boolean) as string[];
+  const exportButtons = singleExportButtons(platform, fileShare);
   return <>
     {item.placeholder && <img className="album-placeholder" src={item.placeholder} alt="" aria-hidden="true" />}
     {/* 서명된 비공개 R2 주소는 이미지 최적화 서버를 통과하지 않는다. */}
@@ -80,7 +90,11 @@ export function Tile({ item, url, disabled, onView, onOpen, onExport, onDelete, 
     <button type="button" className="album-view" data-album-photo-id={item.id} aria-label={`앨범 사진 보기: ${label}${item.is_public ? '' : ' (비공개)'}`} disabled={disabled} onClick={onView} />
     <div className="album-actions">
       <IconButton label={`열기: ${label}`} tooltip="열기" size="sm" variant="ghost" isDisabled={disabled} icon={<Icon icon={ArrowUpRightIcon} />} onClick={(event) => { event.stopPropagation(); onOpen(); }} />
-      <IconButton label={`내보내기: ${label}`} tooltip="내보내기" size="sm" variant="ghost" isDisabled={disabled} icon={<Icon icon={ArrowDownTrayIcon} />} onClick={(event) => { event.stopPropagation(); onExport(); }} />
+      {/* Android는 저장(바로 다운로드)과 공유(파일 공유를 지원할 때만)를 나눈다 */}
+      {exportButtons ? exportButtons.map((intent) => intent === 'save'
+        ? <IconButton key={intent} label={`저장: ${label}`} tooltip="저장" size="sm" variant="ghost" isDisabled={disabled} icon={<Icon icon={ArrowDownTrayIcon} />} onClick={(event) => { event.stopPropagation(); onExport('save'); }} />
+        : <IconButton key={intent} label={`공유: ${label}`} tooltip="공유" size="sm" variant="ghost" isDisabled={disabled} icon={<Icon icon={ArrowUpOnSquareIcon} />} onClick={(event) => { event.stopPropagation(); onExport('share'); }} />)
+        : <IconButton label={`내보내기: ${label}`} tooltip="내보내기" size="sm" variant="ghost" isDisabled={disabled} icon={<Icon icon={ArrowDownTrayIcon} />} onClick={(event) => { event.stopPropagation(); onExport('share'); }} />}
       <IconButton label={`삭제: ${label}`} tooltip="삭제" size="sm" variant="ghost" isDisabled={disabled} icon={<Icon icon={TrashIcon} />} onClick={(event) => { event.stopPropagation(); onDelete(); }} />
     </div>
   </>;
@@ -108,6 +122,14 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
   const [detailId, setDetailId] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedShare | null>(null);
   const [sharing, setSharing] = useState(false);
+  // 일괄 공유: 지금 준비된 묶음 뒤에 남은 사진(10장 단위로 하나씩 준비·공유)
+  const shareQueue = useRef<{ items: AlbumItem[]; names: string[] } | null>(null);
+  const [shareChunkIndex, setShareChunkIndex] = useState(0);
+  const [platform] = useState<ExportPlatform>(currentExportPlatform);
+  const [fileShare] = useState(hasFileShare);
+  // 공유 시트를 취소하면 같은 묶음을 다시 공유할 수 있게 두고 안내한다
+  const [shareCancelled, setShareCancelled] = useState(false);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
   // 목록보기 — 소유자 화면에서만, 마지막 선택을 기억한다(이 컴포넌트는 로그인 확인 뒤 브라우저에서만 그려진다)
   const [view, setView] = useState<AlbumViewMode>(readAlbumViewMode);
   const [rawSelected, setSelected] = useState<Set<string>>(() => new Set());
@@ -214,7 +236,16 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
       // 같은 초에 발급된 주소가 같아도 이미지가 다시 로드되도록 한다.
       void requestThumbnails([key], true, count + 1);
     }
-    function clearPrepared() { window.clearTimeout(shareTimer.current); setPrepared(null); }
+    function clearPrepared() { window.clearTimeout(shareTimer.current); setPrepared(null); shareQueue.current = null; setShareCancelled(false); }
+    function holdPrepared(result: PreparedShare) {
+      setPrepared(result); setShareNotice(null);
+      shareTimer.current = window.setTimeout(() => {
+        // 만료: 남은 묶음이 말없이 사라지지 않게 알린다
+        const notice = expiredShareNotice(result.files.length, shareQueue.current?.items.length ?? 0);
+        clearPrepared();
+        if (mounted.current) setShareNotice(notice);
+      }, SHARE_READY_MS);
+    }
     async function more() {
       if (moreLoading || disabled || changes.length || actionBusy || sharing) return;
       const generation = moreGeneration.current;
@@ -226,30 +257,66 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
       finally { if (mounted.current) setMoreLoading(false); }
     }
     async function runAction(label: string, action: () => Promise<unknown>) {
-      setActionBusy(true); setActionLabel(label); setError('');
+      setActionBusy(true); setActionLabel(label); setError(''); setShareNotice(null);
       try { await action(); } catch (failure) { if (mounted.current) setError(describeError(failure, '앨범 작업을 완료하지 못했습니다.')); }
       finally { if (mounted.current) setActionBusy(false); }
     }
-    async function prepareExport(item: AlbumItem) {
+    async function prepareExport(item: AlbumItem, intent: AlbumExportIntent) {
       clearPrepared();
       const controller = new AbortController();
       exportController.current = controller;
       await runAction('이미지 불러오는 중...', async () => {
-        const result = await prepareAlbumExport(item, controller.signal);
+        const result = await prepareAlbumExport(item, controller.signal, intent, platform);
         if (!mounted.current || controller.signal.aborted || result.kind !== 'share') return;
-        setPrepared(result);
-        shareTimer.current = window.setTimeout(() => setPrepared(null), SHARE_READY_MS);
+        setShareChunkIndex(0); holdPrepared(result);
+      });
+      if (exportController.current === controller) exportController.current = null;
+    }
+    // 일괄 공유의 다음 묶음(10장)을 받아 둔다. 공유는 사용자가 '공유'를 누를 때 한다.
+    async function prepareShareChunk(queue: { items: AlbumItem[]; names: string[] }, chunkIndex: number) {
+      clearPrepared();
+      const controller = new AbortController();
+      exportController.current = controller;
+      await runAction('불러오는 중...', async () => {
+        let current = queue;
+        for (let index = chunkIndex; current.items.length; index++) {
+          const items = current.items.slice(0, SHARE_CHUNK_SIZE);
+          const names = current.names.slice(0, SHARE_CHUNK_SIZE);
+          const rest = { items: current.items.slice(SHARE_CHUNK_SIZE), names: current.names.slice(SHARE_CHUNK_SIZE) };
+          setActionLabel(`불러오는 중 (0/${items.length})`);
+          const result = await prepareAlbumShareBatch(items, names, controller.signal, (done) => { if (mounted.current) setActionLabel(`불러오는 중 (${done}/${items.length})`); });
+          if (!mounted.current || controller.signal.aborted) return;
+          if (result.kind === 'share') {
+            setShareChunkIndex(index); holdPrepared(result);
+            shareQueue.current = rest.items.length ? rest : null;
+            return;
+          }
+          // 파일 공유를 못 하면 그 묶음은 JPEG로 받았으니 다음 묶음도 이어서 받는다
+          current = rest;
+        }
       });
       if (exportController.current === controller) exportController.current = null;
     }
     function shareNow() {
       if (!prepared || sharing) return;
+      const queue = shareQueue.current;
+      const nextIndex = shareChunkIndex + 1;
       let result: Promise<'shared' | 'downloaded' | 'cancelled'>;
-      try { result = sharePreparedPhoto(prepared); }
+      setShareCancelled(false);
+      // 언마운트되면 폴백 다운로드의 남은 장을 멈춘다
+      try { result = sharePreparedPhoto(prepared, () => mounted.current); }
       catch (failure) { setError(describeError(failure, '이미지를 내보내지 못했습니다.')); clearPrepared(); return; }
       setSharing(true);
-      void result.catch((failure) => { if (mounted.current) setError(describeError(failure, '이미지를 내보내지 못했습니다.')); })
-        .finally(() => { if (mounted.current) { clearPrepared(); setSharing(false); } });
+      void result.then((outcome) => outcome, (failure) => { if (mounted.current) setError(describeError(failure, '이미지를 내보내지 못했습니다.')); return 'failed' as const; })
+        .then((outcome) => {
+          if (!mounted.current) return;
+          setSharing(false);
+          const next = afterShareOutcome(outcome, Boolean(queue));
+          // 취소: 준비된 묶음과 남은 묶음을 그대로 둔다(편집기 팝오버와 같음)
+          if (next === 'keep') { setShareCancelled(true); return; }
+          clearPrepared();
+          if (next === 'next' && queue) void prepareShareChunk(queue, nextIndex);
+        });
     }
     async function remove() {
       if (!deleteTarget || actionBusy) return;
@@ -258,7 +325,7 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
       try {
         await deleteAlbumPhoto(id);
         deletedIds.current.add(id); rememberScroll(id); dispatch({ type: 'deleted', id });
-        if (prepared?.photoId === id) clearPrepared();
+        if (prepared?.photoIds.includes(id) || shareQueue.current?.items.some((item) => item.id === id)) clearPrepared();
         setDetailId((current) => current === id ? null : current);
         setDeleteTarget(null); onDeleted(id);
       } catch (failure) { setDeleteTarget(null); setError(describeError(failure, '앨범 사진을 삭제하지 못했습니다.')); }
@@ -272,15 +339,16 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
     async function downloadSelected() {
       const targets = selectedItems;
       if (!targets.length || actionBusy || sharing) return;
-      // 1장은 단건 내보내기와 같은 경로(폰이면 공유)
-      if (targets.length === 1) { await prepareExport(targets[0]); return; }
+      // 1장은 단건 '저장'과 같은 경로(데스크톱·Android 모두 JPEG 다운로드)
+      if (targets.length === 1) { await prepareExport(targets[0], 'save'); return; }
       clearPrepared();
       const controller = new AbortController();
       exportController.current = controller;
       const total = targets.length;
       await runAction(`다운로드 중 (0/${total})`, async () => {
         const names = bulkDownloadNames(targets);
-        const output = await createFileOutput(total, () => mounted.current && !controller.signal.aborted);
+        // 데스크톱은 ZIP, 폰은 JPEG를 한 장씩
+        const output = await createFileOutput(total, () => mounted.current && !controller.signal.aborted, platform);
         try {
           const urlByKey = new Map<string, string>();
           for (let i = 0; i < total; i += 100) {
@@ -305,6 +373,12 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
       });
       if (exportController.current === controller) exportController.current = null;
     }
+    async function shareSelected() {
+      const targets = selectedItems;
+      if (!targets.length || actionBusy || sharing) return;
+      if (targets.length === 1) { await prepareExport(targets[0], 'share'); return; }
+      await prepareShareChunk({ items: [...targets], names: bulkDownloadNames(targets) }, 0);
+    }
     async function removeSelected() {
       if (!bulkDeleteIds || actionBusy) return;
       const ids = bulkDeleteIds;
@@ -318,7 +392,7 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
         onDeleted: (id) => {
           if (!mounted.current) return;
           deletedIds.current.add(id); rememberScroll(id); dispatch({ type: 'deleted', id });
-          setPrepared((current) => current?.photoId === id ? null : current);
+          if (prepared?.photoIds.includes(id) || shareQueue.current?.items.some((item) => item.id === id)) clearPrepared();
           setDetailId((current) => current === id ? null : current);
           setSelected((current) => { const next = new Set(current); next.delete(id); return next; });
           onDeleted(id);
@@ -334,8 +408,8 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
   }
 
   const detail = detailId ? byId.get(detailId) : undefined;
-  const transfer = (actionBusy && !deleteTarget && !bulkDeleteIds || prepared) && <div role="status" aria-live="polite">
-    {actionBusy && !deleteTarget && !bulkDeleteIds ? <Spinner label={actionLabel} /> : prepared && <div className="album-share-ready"><span>{sharing ? '공유 중...' : '사진을 공유할 준비가 됐습니다.'}</span><ActionButton label="공유" variant="primary" isDisabled={sharing} onClick={shareNow} /><ActionButton label="취소" isDisabled={sharing} onClick={clearPrepared} /></div>}
+  const transfer = (actionBusy && !deleteTarget && !bulkDeleteIds || prepared || shareNotice) && <div role="status" aria-live="polite">
+    {actionBusy && !deleteTarget && !bulkDeleteIds ? <Spinner label={actionLabel} /> : !prepared ? <span>{shareNotice}</span> : <div className="album-share-ready"><span>{sharing ? '공유 중...' : shareCancelled ? '공유가 취소됐습니다.' : shareReadyText(prepared.files.length, shareChunkIndex)}</span><ActionButton label="공유" variant="primary" isDisabled={sharing} onClick={shareNow} /><ActionButton label="취소" isDisabled={sharing} onClick={clearPrepared} /></div>}
   </div>;
   const actionsDisabled = disabled || moreLoading || actionBusy || sharing;
   async function changePublic(id: string, isPublic: boolean) {
@@ -350,7 +424,7 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
     if (id === CREATE_TILE_ID) return <button type="button" className="album-create" aria-label="새로 만들기" disabled={createDisabled || moreLoading || actionBusy || sharing} onClick={onCreate}><Icon icon={PlusIcon} /><span>새로 만들기</span></button>;
     const item = byId.get(id);
     if (!item) return null;
-    return <Tile item={item} url={urls[item.thumbnail_key]} disabled={actionsDisabled} onView={() => { if (prepared && prepared.photoId !== item.id) clearPrepared(); setError(''); setDetailId(item.id); }} onOpen={() => editItem(item)} onExport={() => { void prepareExport(item); }} onDelete={() => setDeleteTarget(item)} onImageError={() => retryImage(item.thumbnail_key)} onImageLoad={(image) => { retries.current.delete(item.thumbnail_key); backfillAlbumPlaceholder(item, image); }} />;
+    return <Tile item={item} url={urls[item.thumbnail_key]} disabled={actionsDisabled} platform={platform} fileShare={fileShare} onView={() => { if (prepared && !prepared.photoIds.includes(item.id)) clearPrepared(); setError(''); setDetailId(item.id); }} onOpen={() => editItem(item)} onExport={(intent) => { void prepareExport(item, intent); }} onDelete={() => setDeleteTarget(item)} onImageError={() => retryImage(item.thumbnail_key)} onImageLoad={(image) => { retries.current.delete(item.thumbnail_key); backfillAlbumPlaceholder(item, image); }} />;
   }
   const listDisabled = actionsDisabled || Boolean(bulkDeleteIds);
   const selectedCount = selectedItems.length;
@@ -366,19 +440,21 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
     {view === 'list' && <div className="album-selection"><TableSelectionToolbar label="선택한 사진" clearLabel="선택 해제" renderSelectionLabel={(count) => `${count}장 선택`}
       selection={{ selectedKeys: selected, selectedCount, hasSelection: selectedCount > 0, clearSelection: () => setSelected(new Set()) }}
       startContent={<>
-        <ActionButton label={`다운로드 ${selectedCount}장`} variant="ghost" isDisabled={listDisabled} onClick={() => { void downloadSelected(); }} />
+        {bulkExportActions(platform, fileShare).map((action) => action === 'download'
+          ? <ActionButton key={action} label={`다운로드 ${selectedCount}장`} variant="ghost" isDisabled={listDisabled} onClick={() => { void downloadSelected(); }} />
+          : <ActionButton key={action} label={`공유 ${selectedCount}장`} variant="ghost" isDisabled={listDisabled} onClick={() => { void shareSelected(); }} />)}
         <ActionButton label={`삭제 ${selectedCount}장`} variant="ghost" isDisabled={listDisabled} onClick={() => { setBulkDeleteDone(0); setBulkDeleteIds(selectedItems.map((item) => item.id)); }} />
       </>} /></div>}
     {view === 'grid'
       ? <div className="album-pages">{(album.pages.length ? album.pages : [{ id: -1, items: [] }]).map((page, index) => <AlbumPageGrid key={index === 0 ? 'first' : page.id} page={page} first={index === 0} renderPhoto={renderPhoto} />)}</div>
       : <AlbumList items={items} urls={urls} cameras={cameras} films={films} selected={selected} onSelectedChange={setSelected} disabled={listDisabled} loading={album.loading}
-        onView={(item) => { if (prepared && prepared.photoId !== item.id) clearPrepared(); setError(''); setDetailId(item.id); }}
+        onView={(item) => { if (prepared && !prepared.photoIds.includes(item.id)) clearPrepared(); setError(''); setDetailId(item.id); }}
         onImageError={(item) => retryImage(item.thumbnail_key)}
         onImageLoad={(item, image) => { retries.current.delete(item.thumbnail_key); backfillAlbumPlaceholder(item, image); }} />}
     {view === 'grid' && moreLoading && <div className="album-more-skeleton"><CollageGrid pages={morePlaceholders} renderPhoto={renderPlaceholder} /></div>}
     {album.hasMore && <div className="album-more"><ActionButton label={moreLoading ? '불러오는 중...' : '더 보기'} isDisabled={moreLoading || disabled || Boolean(changes.length) || actionBusy || sharing} onClick={() => { void more(); }} /></div>}
     {!detail && transfer && <div className="album-transfer-progress">{transfer}</div>}
-    {detail && <AlbumDetail key={`${detail.id}:${detail.rendered_key}`} item={detail} thumbnailUrl={urls[detail.thumbnail_key]} disabled={actionsDisabled} error={error} transfer={transfer} onClose={() => setDetailId(null)} onEdit={() => editItem(detail)} onExport={() => { void prepareExport(detail); }} onDelete={() => setDeleteTarget(detail)} onPublicChange={(value) => changePublic(detail.id, value)} />}
+    {detail && <AlbumDetail key={`${detail.id}:${detail.rendered_key}`} item={detail} thumbnailUrl={urls[detail.thumbnail_key]} disabled={actionsDisabled} error={error} transfer={transfer} onClose={() => setDetailId(null)} onEdit={() => editItem(detail)} platform={platform} fileShare={fileShare} onExport={(intent) => { void prepareExport(detail, intent); }} onDelete={() => setDeleteTarget(detail)} onPublicChange={(value) => changePublic(detail.id, value)} />}
     <AlertDialog isOpen={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !actionBusy) setDeleteTarget(null); }} title="사진 삭제" description="앨범 사진과 원본, 완성본을 삭제할까요?" actionLabel="삭제" cancelLabel="취소" isActionLoading={actionBusy} onAction={() => { void remove(); }} />
     <AlertDialog isOpen={Boolean(bulkDeleteIds)} onOpenChange={(open) => { if (!open && !actionBusy) setBulkDeleteIds(null); }} title="사진 삭제"
       description={actionBusy ? `삭제 중 (${bulkDeleteDone}/${bulkDeleteIds?.length ?? 0})` : `${bulkDeleteIds?.length ?? 0}장을 삭제할까요? 되돌릴 수 없습니다.`}
