@@ -2,10 +2,10 @@ import { loadImage } from '@/lib/download';
 import { editorSnapshot } from '@/lib/album-gallery';
 import { createAlbumPlaceholder, placeholderColumnAvailable } from '@/lib/album-placeholder';
 import { publicColumnAvailable, retryWithoutMissingColumns } from '@/lib/album-visibility';
-import { parseCaptionLayout } from '@/lib/caption-presets';
 import { loadFrameFonts } from '@/lib/font';
-import { drawFrame } from '@/lib/frame';
+import { drawFrame, type LogoImages } from '@/lib/frame';
 import { calculateLayout } from '@/lib/layout';
+import { resolveStripDesign } from '@/lib/strip-design';
 import { isDefaultExposureSpec, parseExposureSpec, type FrameSlots, type SlotOverrides } from '@/lib/slots';
 import { deleteObjectBatches, downloadObjects, uploadObject } from '@/lib/storage-objects';
 import { createClient } from '@/lib/supabase/browser';
@@ -58,13 +58,18 @@ export interface RenderedAlbumImages {
   placeholder: string | null;
 }
 
-/** slot_overrides를 정규화한다 — layout은 허용 값으로, transform·exposureSpec은 파싱해 기본값이면 키를 뺀다(옛 데이터·저장 payload 공통). */
+/**
+ * slot_overrides를 정규화한다(옛 데이터·저장 payload 공통).
+ * 디자인은 스냅숏(design)으로 — 없거나 깨졌으면 구버전 layout의 내장 디자인, 그것도 없으면 기본. layout 키는 남기지 않는다.
+ * transform·exposureSpec은 파싱해 기본값이면 키를 뺀다.
+ */
 export function normalizeSlotOverrides(overrides: SlotOverrides | null | undefined): SlotOverrides {
-  const { transform, exposureSpec, ...rest } = overrides ?? {};
+  const { transform, exposureSpec, design, layout, ...rest } = overrides ?? {};
   const parsed = parsePhotoTransform(transform);
   const spec = parseExposureSpec(exposureSpec);
+  const resolved = resolveStripDesign({ design, layout });
   return {
-    ...rest, layout: parseCaptionLayout(rest.layout),
+    ...rest, design: resolved, designId: resolved.id,
     ...(isDefaultTransform(parsed) ? {} : { transform: parsed }),
     ...(isDefaultExposureSpec(spec) ? {} : { exposureSpec: spec }),
   };
@@ -79,7 +84,7 @@ function canvasJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
   return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('이미지를 만들지 못했습니다.')), 'image/jpeg', quality));
 }
 
-export async function renderAlbumImages(image: HTMLImageElement, slots: FrameSlots, logo: HTMLImageElement | null, transform: PhotoTransform = DEFAULT_TRANSFORM): Promise<RenderedAlbumImages> {
+export async function renderAlbumImages(image: HTMLImageElement, slots: FrameSlots, logos: LogoImages, transform: PhotoTransform = DEFAULT_TRANSFORM): Promise<RenderedAlbumImages> {
   await loadFrameFonts(slots);
   const size = transformedSize(image.naturalWidth, image.naturalHeight, transform);
   const layout = calculateLayout(size.width, size.height);
@@ -89,7 +94,7 @@ export async function renderAlbumImages(image: HTMLImageElement, slots: FrameSlo
     canvas.width = layout.width; canvas.height = layout.height;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('이미지를 만들지 못했습니다.');
-    drawFrame(context, image, slots, logo, 1, true, transform);
+    drawFrame(context, image, slots, logos, 1, true, transform);
     const rendered = await canvasJpeg(canvas, 0.92);
     const thumbnail = thumbnailDimensions(layout.width, layout.height);
     thumbnailCanvas.width = thumbnail.width; thumbnailCanvas.height = thumbnail.height;
@@ -109,13 +114,13 @@ export async function renderAlbumImages(image: HTMLImageElement, slots: FrameSlo
   }
 }
 
-export async function prepareAlbumPhoto<T extends { original: Blob }>(photo: T, inputs: AlbumInputs, slots: FrameSlots, logo: HTMLImageElement | null) {
+export async function prepareAlbumPhoto<T extends { original: Blob }>(photo: T, inputs: AlbumInputs, slots: FrameSlots, logos: LogoImages) {
   const image = await loadImage(photo.original);
   try {
     if (!image.naturalWidth || !image.naturalHeight) throw new Error('사진을 읽을 수 없습니다.');
     const width = image.naturalWidth; const height = image.naturalHeight;
     // 원본 크기는 그대로 기록하고, 완성본·썸네일은 이 장의 변환(inputs.overrides.transform)으로 그린다
-    const images = await renderAlbumImages(image, slots, logo, parsePhotoTransform(inputs.overrides.transform));
+    const images = await renderAlbumImages(image, slots, logos, parsePhotoTransform(inputs.overrides.transform));
     return { photo, width, height, images, inputs, snapshot: editorSnapshot(photo.original, inputs, slots) };
   } finally { image.removeAttribute('src'); }
 }

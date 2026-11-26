@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { parseCaptionLayout, type CaptionLayoutId } from '@/lib/caption-presets';
-import { changeCaptionLayout, deriveSlots, type FrameInputs, type SlotOverrides } from '@/lib/slots';
+import { changeStripDesign, deriveSlots as deriveFull, type FrameInputs, type FrameSlots, type SlotOverrides } from '@/lib/slots';
+import { BUILTIN_STRIP_DESIGNS, parseLegacyLayout, type LegacyLayoutId } from '@/lib/strip-design';
+
+// 칸 텍스트·로고만 비교한다(맞춤 계산용 parts는 strip-design 테스트에서 따로 본다)
+function visible(slots: FrameSlots): Partial<FrameSlots> {
+  const copy: Partial<FrameSlots> = { ...slots };
+  delete copy.parts;
+  return copy;
+}
+const deriveSlots = (...args: Parameters<typeof deriveFull>) => visible(deriveFull(...args));
 
 const input: FrameInputs = {
   date: '2026-11-16', iso: '100', aperture: '5.6', shutter: '1/500', photographer: 'thewronghand',
@@ -90,20 +98,36 @@ describe('caption slots', () => {
   });
 
   it('falls back to classic for unknown layout values', () => {
-    for (const value of [undefined, null, '', 'unknown', 0, {}, ['film']]) expect(parseCaptionLayout(value)).toBe('classic');
-    for (const value of ['classic', 'film', 'camera', 'photographer'] as CaptionLayoutId[]) expect(parseCaptionLayout(value)).toBe(value);
+    for (const value of [undefined, null, '', 'unknown', 0, {}, ['film']]) expect(parseLegacyLayout(value)).toBe('classic');
+    for (const value of ['classic', 'film', 'camera', 'photographer'] as LegacyLayoutId[]) expect(parseLegacyLayout(value)).toBe(value);
   });
 
-  it('clears all text edits when changing layouts while preserving a manual logo', () => {
+  it('clears all text edits when changing designs while preserving a manual logo', () => {
+    const { classic, film, camera } = BUILTIN_STRIP_DESIGNS;
     const original: SlotOverrides = { topLeft: '', bottomLeft: 'a', topRight: 'b', bottomRight: 'c', logo: { kind: 'text', text: '직접 로고' } };
-    expect(changeCaptionLayout(original, 'classic')).toBe(original);
-    const changed = changeCaptionLayout(original, 'film');
-    expect(changed).toEqual({ layout: 'film', logo: original.logo });
-    expect(changeCaptionLayout(changed, 'film')).toBe(changed);
+    expect(changeStripDesign(original, classic)).toBe(original);
+    const changed = changeStripDesign(original, film);
+    expect(changed).toEqual({ design: film, designId: 'film', logo: original.logo });
+    expect(changeStripDesign(changed, film)).toBe(changed);
     expect(original).toEqual({ topLeft: '', bottomLeft: 'a', topRight: 'b', bottomRight: 'c', logo: { kind: 'text', text: '직접 로고' } });
     for (const logo of [{ kind: 'none' }, { kind: 'source', source: 'camera' }, { kind: 'source', source: 'film' }] as const) {
-      expect(changeCaptionLayout({ topRight: '직접 입력', logo }, 'camera')).toEqual({ layout: 'camera', logo });
+      expect(changeStripDesign({ topRight: '직접 입력', logo }, camera)).toEqual({ design: camera, designId: 'camera', logo });
     }
+    // 구버전 layout 키는 디자인 스냅숏으로 바뀐다
+    expect(changeStripDesign({ layout: 'film' }, camera)).toEqual({ design: camera, designId: 'camera' });
+    expect(changeStripDesign({ layout: 'film' }, film)).toEqual({ layout: 'film' });
+  });
+  it('treats a changed snapshot under the same ID as a different design', () => {
+    const mine = { ...BUILTIN_STRIP_DESIGNS.classic, id: 'mine', name: '내 디자인' };
+    const edited = { ...mine, logos: [] };
+    const selected = changeStripDesign({ topLeft: 'x' }, mine);
+    expect(changeStripDesign(selected, mine)).toBe(selected);
+    expect(changeStripDesign({ ...selected, topLeft: 'y' }, edited)).toEqual({ design: edited, designId: 'mine' });
+  });
+  it('keeps the second logo choice only while the design has two logos', () => {
+    const two = { ...BUILTIN_STRIP_DESIGNS.classic, id: 'two', logos: [{ source: 'camera', priority: 2 }, { source: 'film', priority: 2 }] } as const;
+    const overrides: SlotOverrides = { design: { ...two, logos: [...two.logos] }, designId: 'two', logo: { kind: 'none' }, logo2: { kind: 'text', text: 'F' } };
+    expect(changeStripDesign(overrides, BUILTIN_STRIP_DESIGNS.film)).toEqual({ design: BUILTIN_STRIP_DESIGNS.film, designId: 'film', logo: { kind: 'none' } });
   });
 
   it.each([
@@ -147,7 +171,7 @@ describe('auto exposure camera', () => {
   });
   it('keeps the spec choice when the caption layout changes', () => {
     const overrides: SlotOverrides = { exposureSpec: { aperture: false, shutter: true } };
-    expect(changeCaptionLayout(overrides, 'film').exposureSpec).toEqual({ aperture: false, shutter: true });
+    expect(changeStripDesign(overrides, BUILTIN_STRIP_DESIGNS.film).exposureSpec).toEqual({ aperture: false, shutter: true });
   });
 });
 

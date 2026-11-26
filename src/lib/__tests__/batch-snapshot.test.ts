@@ -43,6 +43,24 @@ describe('batch unsaved changes', () => {
     expect(hasUnsavedEdits(editorSnapshot(original, inputs, slots), editorSnapshot(original, classic, slots))).toBe(false);
     expect(hasUnsavedEdits(editorSnapshot(original, film, slots), saved)).toBe(true);
   });
+  it('compares the design snapshot, so an edited design under the same ID is an unsaved edit', async () => {
+    const { BUILTIN_STRIP_DESIGNS } = await import('@/lib/strip-design');
+    const original = new Blob(['a']);
+    const mine = { ...BUILTIN_STRIP_DESIGNS.classic, id: 'mine', name: '내 디자인' };
+    const withMine = { ...inputs, overrides: { design: mine, designId: 'mine' } };
+    const saved = editorSnapshot(original, withMine, slots);
+    // 구버전 layout(classic)과 내용이 같은 스냅숏이어도 고른 디자인이 다르면 변경
+    expect(hasUnsavedEdits(editorSnapshot(original, inputs, slots), saved)).toBe(true);
+    expect(hasUnsavedEdits(editorSnapshot(original, JSON.parse(JSON.stringify(withMine)), slots), saved)).toBe(false);
+    expect(hasUnsavedEdits(editorSnapshot(original, { ...inputs, overrides: { design: { ...mine, logos: [] }, designId: 'mine' } }, slots), saved)).toBe(true);
+    expect(hasUnsavedEdits(editorSnapshot(original, { ...withMine, overrides: { ...withMine.overrides, logo2: { kind: 'none' as const } } }, slots), saved)).toBe(true);
+  });
+  it('normalizes a legacy layout into a design snapshot when saving or opening', async () => {
+    const { normalizeSlotOverrides } = await import('@/lib/album');
+    const { BUILTIN_STRIP_DESIGNS } = await import('@/lib/strip-design');
+    expect(normalizeSlotOverrides({ layout: 'film', topLeft: 'x' })).toEqual({ topLeft: 'x', design: BUILTIN_STRIP_DESIGNS.film, designId: 'film' });
+    expect(normalizeSlotOverrides(JSON.parse('{"design":{"id":"broken"},"layout":"camera"}'))).toEqual({ design: BUILTIN_STRIP_DESIGNS.camera, designId: 'camera' });
+  });
 });
 
 describe('per-photo transform as an unsaved edit', () => {

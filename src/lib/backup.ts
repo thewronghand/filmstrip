@@ -1,7 +1,9 @@
 import type { Camera, Film, PresetData, StoredLogo } from '@/lib/models';
+import { isBuiltinDesignId, parseStripDesign, type StripDesign } from '@/lib/strip-design';
 
 interface BackupLogo { id: string; title: string; sourceUrl: string; dataUrl: string }
-interface BackupFile { version: 1; cameras: Camera[]; films: Film[]; logos: BackupLogo[] }
+/** designs는 띠 디자인이 생긴 뒤의 백업에만 있다(같은 version 1 — 없으면 구버전 백업). */
+interface BackupFile { version: 1; cameras: Camera[]; films: Film[]; logos: BackupLogo[]; designs?: StripDesign[] }
 
 async function blobToDataUrl(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -14,7 +16,7 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
 
 export async function serializeBackup(data: PresetData): Promise<string> {
   const logos = await Promise.all(data.logos.map(async ({ id, title, sourceUrl, blob }) => ({ id, title, sourceUrl, dataUrl: await blobToDataUrl(blob) })));
-  const backup: BackupFile = { version: 1, cameras: data.cameras, films: data.films, logos };
+  const backup: BackupFile = { version: 1, cameras: data.cameras, films: data.films, logos, ...(data.designs ? { designs: data.designs } : {}) };
   return JSON.stringify(backup, null, 2);
 }
 
@@ -54,6 +56,11 @@ function parseLogo(value: unknown): StoredLogo {
   } catch { throw new Error('로고 이미지 데이터가 올바르지 않습니다.'); }
   return { id: value.id, title: value.title, sourceUrl: value.sourceUrl, blob: new Blob([bytes], { type: match[1] }) };
 }
+function parseDesign(value: unknown): StripDesign {
+  const design = parseStripDesign(value);
+  if (!design || !design.name.trim() || isBuiltinDesignId(design.id)) throw new Error('띠 디자인 정보가 올바르지 않습니다.');
+  return design;
+}
 function assertUnique(ids: string[]): void {
   if (new Set(ids).size !== ids.length) throw new Error('중복된 ID가 있습니다.');
 }
@@ -66,10 +73,13 @@ export function parseBackup(json: string): PresetData {
   const cameras: Camera[] = input.cameras.map(parseCamera);
   const films: Film[] = input.films.map(({ id, brand, name, iso, logoId }: Film) => ({ id, brand, name, iso, ...(logoId ? { logoId } : {}) }));
   const logos = input.logos.map(parseLogo);
+  if (input.designs !== undefined && !Array.isArray(input.designs)) throw new Error('지원하지 않거나 잘못된 백업 파일입니다.');
+  const designs = input.designs?.map(parseDesign);
   assertUnique(cameras.map((item) => item.id));
   assertUnique(films.map((item) => item.id));
   assertUnique(logos.map((item) => item.id));
+  if (designs) assertUnique(designs.map((item) => item.id));
   const logoIds = new Set(logos.map((logo) => logo.id));
   if ([...cameras, ...films].some((item) => item.logoId && !logoIds.has(item.logoId))) throw new Error('참조하는 로고가 백업에 없습니다.');
-  return { cameras, films, logos };
+  return { cameras, films, logos, ...(designs ? { designs } : {}) };
 }

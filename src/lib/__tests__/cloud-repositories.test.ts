@@ -17,6 +17,7 @@ import { loadAlbumPhoto, prepareAlbumPhoto, saveAlbumPhoto, type AlbumInputs, ty
 import { albumPhotoLabel, deleteAlbumPhoto, editorSnapshot, hasUnsavedEdits, initialAlbumPages, markAlbumPhotoSaved, prepareAlbumExport, prepareAlbumShareBatch, readAlbumPage, reduceAlbumPages, renderedFilename, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumItem, type AlbumTrackedPhoto } from '@/lib/album-gallery';
 import { createExportBundle, StreamingZip } from '@/lib/batch-export';
 import { deriveSlots, type FrameSlots } from '@/lib/slots';
+import { BUILTIN_STRIP_DESIGNS } from '@/lib/strip-design';
 import { cameraFromRow, cameraToRow, filmFromRow, filmToRow, logoFromRow, logoToRow } from '@/lib/preset-mapping';
 import { clearLogoCache, deletePreset, readPresets, replacePresets, savePreset, selectedLogoOrThrow } from '@/lib/presets-repo';
 
@@ -26,6 +27,9 @@ const logo = (id: string): StoredLogo => ({ id, blob: new Blob(['image'], { type
 const inputs: AlbumInputs = { date: '2026-11-18', cameraId: 'cam', filmId: 'film', iso: '400', aperture: 'F5.6', shutter: '1/500', photographer: 'test', overrides: { topLeft: 'manual', logo: { kind: 'none' } } };
 const images: RenderedAlbumImages = { rendered: new Blob(['rendered'], { type: 'image/jpeg' }), renderedWidth: 6000, renderedHeight: 4420, thumbnail: new Blob(['thumb'], { type: 'image/jpeg' }), thumbnailWidth: 1200, thumbnailHeight: 884, placeholder: 'data:image/jpeg;base64,YWJj' };
 const original = new Blob(['original bytes'], { type: 'image/png' });
+// 저장·불러오기에서 정규화된 디자인 스냅숏(구버전 layout 없음 = 기본)
+const designOf = (id: keyof typeof BUILTIN_STRIP_DESIGNS) => ({ design: BUILTIN_STRIP_DESIGNS[id], designId: id });
+const CLASSIC = designOf('classic');
 
 beforeEach(() => {
   mocks.db = new CloudTestDb();
@@ -290,38 +294,40 @@ describe('album persistence', () => {
     mocks.db.rows.films.push({ id: 'film' });
     const saved = await saveAlbumPhoto({ id: null, original, originalFilename: 'my-photo.png', originalWidth: 6000, originalHeight: 4000, images, inputs });
     expect(mocks.upload.mock.calls.map((call) => call[0])).toEqual(['original', 'rendered', 'thumbnail']);
-    expect(mocks.db.rows.photos[0]).toMatchObject({ id: saved.id, original_mime: 'image/png', original_bytes: original.size, rendered_format: 'jpeg', rendered_width: 6000, thumbnail_width: 1200, placeholder: images.placeholder, slot_overrides: { ...inputs.overrides, layout: 'classic' } });
+    expect(mocks.db.rows.photos[0]).toMatchObject({ id: saved.id, original_mime: 'image/png', original_bytes: original.size, rendered_format: 'jpeg', rendered_width: 6000, thumbnail_width: 1200, placeholder: images.placeholder, slot_overrides: { ...inputs.overrides, ...CLASSIC } });
     const loaded = await loadAlbumPhoto(saved.id);
     expect(loaded.name).toBe('my-photo.png');
     expect(await loaded.original.text()).toBe('original bytes');
-    expect(loaded.inputs).toEqual({ ...inputs, cameraId: 'none', overrides: { ...inputs.overrides, layout: 'classic' } });
+    expect(loaded.inputs).toEqual({ ...inputs, cameraId: 'none', overrides: { ...inputs.overrides, ...CLASSIC } });
     expect(mocks.loadImage).toHaveBeenCalledWith(loaded.original);
     mocks.db.rows.cameras.push({ id: 'cam' });
     mocks.db.rows.films = [];
-    expect((await loadAlbumPhoto(saved.id)).inputs).toEqual({ ...inputs, filmId: 'none', overrides: { ...inputs.overrides, layout: 'classic' } });
+    expect((await loadAlbumPhoto(saved.id)).inputs).toEqual({ ...inputs, filmId: 'none', overrides: { ...inputs.overrides, ...CLASSIC } });
   });
 
   it.each(['classic', 'film', 'camera', 'photographer'] as const)('persists and restores the %s caption layout', async (layout) => {
     const configured = { ...inputs, overrides: { ...inputs.overrides, layout } };
     const saved = await saveAlbumPhoto({ id: null, original, originalWidth: 6000, originalHeight: 4000, images, inputs: configured });
-    expect(mocks.db.rows.photos[0].slot_overrides).toEqual(configured.overrides);
+    // 구버전 layout은 같은 내용의 내장 디자인 스냅숏으로 저장된다
+    const expected = { ...inputs.overrides, ...designOf(layout) };
+    expect(mocks.db.rows.photos[0].slot_overrides).toEqual(expected);
     const loaded = await loadAlbumPhoto(saved.id);
-    expect(loaded.inputs.overrides).toEqual(configured.overrides);
+    expect(loaded.inputs.overrides).toEqual(expected);
   });
 
   it('normalizes legacy and unknown saved layouts when opening an album photo', async () => {
     const saved = await saveAlbumPhoto({ id: null, original, originalWidth: 6000, originalHeight: 4000, images, inputs });
     for (const overrides of [{ topLeft: 'legacy' }, { topLeft: 'legacy', layout: 'unknown' }, { topLeft: 'legacy', layout: null }]) {
       mocks.db.rows.photos[0].slot_overrides = overrides;
-      expect((await loadAlbumPhoto(saved.id)).inputs.overrides).toEqual({ topLeft: 'legacy', layout: 'classic' });
+      expect((await loadAlbumPhoto(saved.id)).inputs.overrides).toEqual({ topLeft: 'legacy', ...CLASSIC });
     }
   });
 
   it('persists the photo transform in slot_overrides and parses it back', async () => {
     const turned = { ...inputs, overrides: { ...inputs.overrides, transform: { rotate: 270 as const, flipX: true } } };
     const saved = await saveAlbumPhoto({ id: null, original, originalWidth: 6000, originalHeight: 4000, images, inputs: turned });
-    expect(mocks.db.rows.photos[0].slot_overrides).toEqual({ ...inputs.overrides, layout: 'classic', transform: { rotate: 270, flipX: true } });
-    expect((await loadAlbumPhoto(saved.id)).inputs.overrides).toEqual({ ...inputs.overrides, layout: 'classic', transform: { rotate: 270, flipX: true } });
+    expect(mocks.db.rows.photos[0].slot_overrides).toEqual({ ...inputs.overrides, ...CLASSIC, transform: { rotate: 270, flipX: true } });
+    expect((await loadAlbumPhoto(saved.id)).inputs.overrides).toEqual({ ...inputs.overrides, ...CLASSIC, transform: { rotate: 270, flipX: true } });
     // 기본값은 키를 남기지 않는다
     await saveAlbumPhoto({ id: saved.id, original, originalWidth: 6000, originalHeight: 4000, images, inputs: { ...inputs, overrides: { ...inputs.overrides, transform: { rotate: 0, flipX: false } } } });
     expect(mocks.db.rows.photos[0].slot_overrides).not.toHaveProperty('transform');
@@ -331,7 +337,7 @@ describe('album persistence', () => {
     const saved = await saveAlbumPhoto({ id: null, original, originalWidth: 6000, originalHeight: 4000, images, inputs });
     for (const transform of [undefined, null, { rotate: 45, flipX: false }, { rotate: 90 }, 'left']) {
       mocks.db.rows.photos[0].slot_overrides = { topLeft: 'legacy', transform };
-      expect((await loadAlbumPhoto(saved.id)).inputs.overrides).toEqual({ topLeft: 'legacy', layout: 'classic' });
+      expect((await loadAlbumPhoto(saved.id)).inputs.overrides).toEqual({ topLeft: 'legacy', ...CLASSIC });
     }
   });
 
@@ -357,14 +363,14 @@ describe('album persistence', () => {
       };
     } });
     const prepared = [];
-    for (const photo of photos) prepared.push(await prepareAlbumPhoto(photo, batchInputs, slots, null));
+    for (const photo of photos) prepared.push(await prepareAlbumPhoto(photo, batchInputs, slots, new Map()));
     expect(mocks.drawFrame.mock.calls.map((call) => call[2])).toEqual([slots, slots]);
     expect(removeAttribute).toHaveBeenCalledTimes(2);
     for (const item of prepared) {
       expect(item.inputs).toBe(batchInputs);
       await saveAlbumPhoto({ id: null, original: item.photo.original, originalFilename: item.photo.name, originalWidth: item.width, originalHeight: item.height, images: item.images, inputs: item.inputs });
     }
-    expect(mocks.db.rows.photos.map((row) => row.slot_overrides)).toEqual([{ layout }, { layout }]);
+    expect(mocks.db.rows.photos.map((row) => row.slot_overrides)).toEqual([designOf(layout), designOf(layout)]);
     for (const row of mocks.db.rows.photos) expect(await files.get(row.rendered_key as string)?.text()).toBe(JSON.stringify(slots));
     const bundle = createExportBundle(prepared.map((item) => ({ name: item.photo.name, blob: item.images.rendered })));
     expect(bundle.files).toHaveLength(2);

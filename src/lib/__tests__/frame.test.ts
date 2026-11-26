@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { drawFrame } from '@/lib/frame';
 import { calculateLayout } from '@/lib/layout';
 import { deriveSlots } from '@/lib/slots';
+import { BUILTIN_STRIP_DESIGNS, type StripDesign } from '@/lib/strip-design';
 
 GlobalFonts.registerFromPath(require.resolve('pretendard/dist/web/variable/woff2/PretendardVariable.woff2'), 'Pretendard Variable');
 
@@ -23,11 +24,12 @@ describe('frame renderer', () => {
     logoContext.fillStyle = 'rgb(200, 80, 30)';
     logoContext.fillRect(0, 0, 8, 8);
     const slots = deriveSlots({ date: '2026-11-16', iso: '100', aperture: '', shutter: '', photographer: 'thewronghand', camera: { id: 'cam', brand: 'Brand', model: 'Model', lens: '35mm', logoId: 'generated' } }, { logo: { kind: 'source', source: 'camera' } });
-    const layout = drawFrame(context as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, logo as unknown as HTMLCanvasElement, 1);
-    const centerX = Math.round(layout.regions.logo.x + layout.regions.logo.width / 2);
+    const layout = drawFrame(context as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, new Map([['generated', logo as unknown as HTMLCanvasElement]]), 1);
+    const logoRect = layout.regions.logos[0].rect;
+    const centerX = Math.round(logoRect.x + logoRect.width / 2);
     const centerY = Math.round(layout.photoHeight + layout.stripHeight / 2);
     expect(Array.from(context.getImageData(centerX, centerY, 1, 1).data)).toEqual([200, 80, 30, 255]);
-    expect(context.getImageData(Math.round(layout.dividerX), centerY, 1, 1).data[0]).toBeLessThan(255);
+    expect(context.getImageData(Math.round(layout.dividers[0]), centerY, 1, 1).data[0]).toBeLessThan(255);
     expect(Array.from(context.getImageData(1, 1, 1, 1).data)).toEqual([133, 133, 129, 255]);
     expect(Array.from(context.getImageData(1, layout.height - 1, 1, 1).data)).toEqual([255, 255, 255, 255]);
     const png = await output.encode('png');
@@ -45,11 +47,15 @@ describe('frame renderer', () => {
     const png = createCanvas(dimensions.width, dimensions.height);
     const jpg = createCanvas(dimensions.width, dimensions.height);
     const context = png.getContext('2d');
-    const layout = drawFrame(context as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, null, 1);
-    drawFrame(jpg.getContext('2d') as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, null, 1, true);
+    const layout = drawFrame(context as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, new Map(), 1);
+    drawFrame(jpg.getContext('2d') as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, new Map(), 1, true);
     expect(Array.from(context.getImageData(0, 0, 1, 1).data)).toEqual([0, 0, 0, 0]);
     expect(Array.from(jpg.getContext('2d').getImageData(0, 0, 1, 1).data)).toEqual([255, 255, 255, 255]);
-    expect(Array.from(context.getImageData(Math.round(layout.dividerX), Math.round(layout.photoHeight + layout.stripHeight / 2), 1, 1).data)).toEqual([255, 255, 255, 255]);
+    expect(layout.dividers).toEqual([]);
+    // 빈 로고 칸은 히트 영역만 있고 아무것도 그리지 않는다
+    const ghost = layout.regions.logos[0];
+    expect(ghost.empty).toBe(true);
+    expect(Array.from(context.getImageData(Math.round(ghost.rect.x + ghost.rect.width / 2), Math.round(layout.photoHeight + layout.stripHeight / 2), 1, 1).data)).toEqual([255, 255, 255, 255]);
   });
   // 사분면 색: 위왼쪽 빨강(R), 위오른쪽 초록(G), 아래왼쪽 파랑(B), 아래오른쪽 노랑(Y). 결과 사분면 [위왼, 위오, 아래왼, 아래오]
   const R = [255, 0, 0, 255]; const G = [0, 255, 0, 255]; const B = [0, 0, 255, 255]; const Y = [255, 255, 0, 255];
@@ -74,7 +80,7 @@ describe('frame renderer', () => {
     const dimensions = calculateLayout(size.width, size.height);
     const output = createCanvas(dimensions.width, dimensions.height);
     const context = output.getContext('2d');
-    const layout = drawFrame(context as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, null, 1, true, { rotate, flipX });
+    const layout = drawFrame(context as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, new Map(), 1, true, { rotate, flipX });
     expect(layout).toMatchObject({ width: size.width, photoHeight: size.height });
     const pixel = (x: number, y: number) => Array.from(context.getImageData(x, y, 1, 1).data);
     const midX = size.width / 2; const midY = size.height / 2;
@@ -90,4 +96,34 @@ describe('frame renderer', () => {
     // 띠는 변환된 사진 바로 아래부터
     expect(pixel(1, layout.photoHeight)).toEqual([255, 255, 255, 255]);
   });
+  it('draws two logos side by side with dividers', async () => {
+    const photo = createCanvas(3000, 1000);
+    const image = await loadImage(photo.toBuffer('image/png'));
+    const swatch = (color: string) => { const canvas = createCanvas(8, 8); const c = canvas.getContext('2d'); c.fillStyle = color; c.fillRect(0, 0, 8, 8); return canvas as unknown as HTMLCanvasElement; };
+    const design: StripDesign = { ...BUILTIN_STRIP_DESIGNS.classic, id: 'two', logos: [{ source: 'camera', priority: 2 }, { source: 'film', priority: 2 }] };
+    const slots = deriveSlots({ date: '', iso: '', aperture: '', shutter: '', photographer: '', camera: { id: 'c', brand: 'C', model: 'M', lens: '', logoId: 'camera-logo' }, film: { id: 'f', brand: 'F', name: 'N', iso: 200, logoId: 'film-logo' } }, { design });
+    const dimensions = calculateLayout(3000, 1000);
+    const output = createCanvas(dimensions.width, dimensions.height);
+    const context = output.getContext('2d');
+    const layout = drawFrame(context as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, new Map([['camera-logo', swatch('rgb(200, 0, 0)')], ['film-logo', swatch('rgb(0, 0, 200)')]]), 1, true);
+    const centerY = Math.round(layout.photoHeight + layout.stripHeight / 2);
+    const at = (index: number) => { const rect = layout.regions.logos[index].rect; return Array.from(context.getImageData(Math.round(rect.x + rect.width / 2), centerY, 1, 1).data); };
+    expect(at(0)).toEqual([200, 0, 0, 255]);
+    expect(at(1)).toEqual([0, 0, 200, 255]);
+    expect(layout.dividers).toHaveLength(2);
+    for (const x of layout.dividers) expect(context.getImageData(Math.round(x), centerY, 1, 1).data[0]).toBeLessThan(255);
+  });
+  it('hides the same elements in the preview scale and at any resolution of the same aspect ratio', async () => {
+    const slots = deriveSlots({ date: '2026-11-16', iso: '400', aperture: '5.6', shutter: '1/500', photographer: 'thewronghand', camera: { id: 'c', brand: 'Kyocera', model: 'Samurai', lens: '25-75mm F3.5-4.3' }, film: { id: 'f', brand: 'Fujifilm', name: 'Superia X-TRA 400', iso: 400 } });
+    const results = [];
+    for (const [width, height, scale] of [[667, 1000, 1], [2000, 3000, 1], [4000, 6000, 1], [4000, 6000, 0.25]] as const) {
+      const image = await loadImage(createCanvas(width, height).toBuffer('image/png'));
+      const output = createCanvas(Math.round(width * scale), Math.round((height + calculateLayout(width, height).stripHeight) * scale));
+      const layout = drawFrame(output.getContext('2d') as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, new Map(), scale);
+      results.push({ hidden: layout.hidden, texts: layout.texts });
+    }
+    // 세로 사진은 기본 디자인에서 무언가 빠진다(이 값들로는 렌즈)
+    expect(results[0].hidden.length).toBeGreaterThan(0);
+    for (const result of results) expect(result).toEqual(results[0]);
+  }, 30000);
 });

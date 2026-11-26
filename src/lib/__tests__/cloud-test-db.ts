@@ -1,11 +1,11 @@
 type Row = Record<string, unknown>;
 type Action = 'select' | 'insert' | 'upsert' | 'update' | 'delete';
-type Table = 'cameras' | 'films' | 'logos' | 'photos';
+type Table = 'cameras' | 'films' | 'logos' | 'photos' | 'strip_designs';
 type Result = { data: Row[] | Row | null; error: Error | null; status: number };
 interface Fault { table: Table; action: Action; afterWrite?: boolean; message: string; status?: number; code?: string }
 
 export class CloudTestDb {
-  rows: Record<Table, Row[]> = { cameras: [], films: [], logos: [], photos: [] };
+  rows: Record<Table, Row[]> = { cameras: [], films: [], logos: [], photos: [], strip_designs: [] };
   events: { table: Table; action: Action; columns: string; input: Row | Row[] }[] = [];
   fault: Fault | null = null;
   faults: Fault[] = [];

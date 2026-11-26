@@ -1,5 +1,5 @@
 import type { Camera, Film } from '@/lib/models';
-import { CAPTION_LAYOUT_PRESETS, parseCaptionLayout, type CaptionField, type CaptionLayoutId } from '@/lib/caption-presets';
+import { resolveStripDesign, stripDesignKey, type LegacyLayoutId, type StripDesign, type StripField, type StripLogoSource, type StripPriority } from '@/lib/strip-design';
 import type { PhotoTransform } from '@/lib/transform';
 
 export type TextSlot = 'topLeft' | 'bottomLeft' | 'topRight' | 'bottomRight';
@@ -8,12 +8,33 @@ export type LogoSlot =
   | { kind: 'text'; text: string }
   | { kind: 'none' };
 export type LogoOverride = { kind: 'source'; source: 'camera' | 'film' } | { kind: 'text'; text: string } | { kind: 'none' };
+/** 로고 칸 키 — 디자인의 로고 순서대로 logo(첫째)·logo2(둘째). 직접 고른 로고는 칸별로 overrides에 둔다. */
+export type LogoKey = 'logo' | 'logo2';
+export const LOGO_KEYS: readonly LogoKey[] = ['logo', 'logo2'];
 /** transform은 장별 사진 방향 — 편집기 공통 overrides에는 두지 않고 저장·렌더 직전에 그 장의 값으로 채운다. */
 /** 자동 노출 카메라일 때 띠 괄호 안에 넣을 프리셋 스펙. 둘 다 켬(기본값)이면 slot_overrides에서 키를 뺀다. */
 export interface ExposureSpecChoice { aperture: boolean; shutter: boolean }
 export const DEFAULT_EXPOSURE_SPEC: ExposureSpecChoice = { aperture: true, shutter: true };
-export type SlotOverrides = Partial<Record<TextSlot, string>> & { logo?: LogoOverride; layout?: CaptionLayoutId; transform?: PhotoTransform; exposureSpec?: ExposureSpecChoice };
-export type FrameSlots = Record<TextSlot, string> & { logo: LogoSlot };
+/**
+ * design은 사진에 남기는 디자인 스냅숏, designId는 고른 프리셋 ID(참고용). layout은 구버전 사진의 띠 구성 ID(읽기 전용 호환).
+ */
+export type SlotOverrides = Partial<Record<TextSlot, string>> & Partial<Record<LogoKey, LogoOverride>> & {
+  design?: StripDesign; designId?: string; layout?: LegacyLayoutId; transform?: PhotoTransform; exposureSpec?: ExposureSpecChoice;
+};
+/** 맞춤(fit) 계산용 줄 요소. manual이면 직접 고친 줄이라 parts가 비고 자동으로 빼지 않는다. */
+export interface LinePart { field: StripField; text: string; priority: StripPriority }
+export interface LineParts { parts: LinePart[]; separator: string; manual: boolean }
+/** 값이 있는 로고 칸만 들어간다(없음은 처음부터 없는 것으로 친다). manual이면 직접 고른 로고라 자동으로 빼지 않는다. */
+/** side는 로고가 실제로 풀린 쪽(카메라·필름). 직접 쓴 텍스트 로고는 없음. */
+export interface LogoPart { key: LogoKey; priority: StripPriority; manual: boolean; side?: LogoSide }
+export type LogoSide = 'camera' | 'film';
+/** logoCount는 디자인의 로고 칸 수(값이 없는 칸 포함). */
+export interface StripParts { lines: Record<TextSlot, LineParts>; logos: LogoPart[]; logoCount: number }
+/**
+ * 줄 텍스트(topLeft 등)는 빼기 전 전체 내용이다. 실제로 그려지는 내용은 layout.ts의 맞춤 결과(layout.texts).
+ * logo2는 디자인에 로고가 둘일 때만 있다.
+ */
+export type FrameSlots = Record<TextSlot, string> & { logo: LogoSlot; logo2?: LogoSlot; parts: StripParts };
 export interface FrameInputs {
   date: string;
   iso: string;
@@ -60,10 +81,27 @@ function autoExposureSettings(iso: string, camera: Camera, choice: ExposureSpecC
   return [iso, specs.length ? `AUTO (${specs.join(' ')})` : 'AUTO'].filter(Boolean).join(' ');
 }
 
-export function changeCaptionLayout(overrides: SlotOverrides, layout: CaptionLayoutId): SlotOverrides {
-  if (parseCaptionLayout(overrides.layout) === layout) return overrides;
-  const next = { ...overrides, layout };
+/** 띠 디자인을 바꾼다 — 직접 고친 텍스트 줄은 초기화하고 로고 선택은 유지한다(새 디자인에 없는 로고 칸의 선택만 뺀다). */
+export function changeStripDesign(overrides: SlotOverrides, design: StripDesign): SlotOverrides {
+  const current = resolveStripDesign(overrides);
+  if ((overrides.designId ?? current.id) === design.id && stripDesignKey(current) === stripDesignKey(design)) return overrides;
+  const next: SlotOverrides = { ...overrides, design, designId: design.id };
+  delete next.layout;
   delete next.topLeft; delete next.bottomLeft; delete next.topRight; delete next.bottomRight;
+  LOGO_KEYS.forEach((key, index) => { if (index >= design.logos.length) delete next[key]; });
+  return next;
+}
+
+/**
+ * 프리셋 모달에서 고쳐 저장한 디자인을 지금 쓰는 사진 스냅숏에 반영한다 — 같은 디자인(ID)일 때만.
+ * 직접 고친 텍스트 줄은 유지하고, 줄어든 로고 칸의 선택만 뺀다. 다른 디자인이면 그대로 돌려준다.
+ */
+export function refreshStripDesign(overrides: SlotOverrides, design: StripDesign): SlotOverrides {
+  const current = resolveStripDesign(overrides);
+  if ((overrides.designId ?? current.id) !== design.id || stripDesignKey(current) === stripDesignKey(design)) return overrides;
+  const next: SlotOverrides = { ...overrides, design, designId: design.id };
+  delete next.layout;
+  LOGO_KEYS.forEach((key, index) => { if (index >= design.logos.length) delete next[key]; });
   return next;
 }
 
@@ -79,40 +117,82 @@ export function exposureSettingsText(input: Pick<FrameInputs, 'iso' | 'aperture'
     : [normalizedIso, aperture ? formatAperture(aperture) : '', shutter ? formatShutter(shutter) : ''].filter(Boolean).join(' ');
 }
 
+interface ResolvedLogo { slot: LogoSlot; side?: LogoSide }
+
+function autoLogo(input: FrameInputs, source: StripLogoSource): ResolvedLogo {
+  const order: readonly LogoSide[] = source === 'camera-first' ? ['camera', 'film'] : source === 'film-first' ? ['film', 'camera'] : [source];
+  for (const item of order) {
+    const preset = input[item];
+    if (preset?.logoId) return { slot: { kind: 'image', logoId: preset.logoId, source: item }, side: item };
+    if (preset?.brand) return { slot: { kind: 'text', text: preset.brand }, side: item };
+  }
+  return { slot: { kind: 'none' } };
+}
+
+function logoSlot(input: FrameInputs, source: StripLogoSource, override: LogoOverride | undefined): ResolvedLogo {
+  if (!override) return autoLogo(input, source);
+  if (override.kind !== 'source') return { slot: override };
+  const logoId = override.source === 'camera' ? input.camera?.logoId : input.film?.logoId;
+  return logoId ? { slot: { kind: 'image', logoId, source: override.source }, side: override.source } : { slot: { kind: 'none' } };
+}
+
+function sameLogo(a: LogoSlot, b: LogoSlot): boolean {
+  if (a.kind === 'image' && b.kind === 'image') return a.logoId === b.logoId;
+  if (a.kind === 'text' && b.kind === 'text') return a.text.trim() === b.text.trim();
+  return false;
+}
+const OPPOSITE: Record<LogoSide, LogoSide> = { camera: 'film', film: 'camera' };
+
+/**
+ * 로고 칸 둘이 같은 로고(같은 logoId·같은 텍스트)로 풀리면, 자동 칸을 상대 칸 반대쪽 출처로만 다시 푼다.
+ * 그래도 같거나 없으면 그 자동 칸은 없음(그리지 않음 — 자리·구분선 없음). 둘 다 직접 고른 로고면 그대로 둔다.
+ */
+function dedupeLogos(input: FrameInputs, resolved: ResolvedLogo[], manual: boolean[]): ResolvedLogo[] {
+  if (resolved.length < 2 || !sameLogo(resolved[0].slot, resolved[1].slot)) return resolved;
+  // 직접 고른 쪽은 존중하고 자동 칸을 고친다. 둘 다 자동이면 둘째 칸을 고친다
+  const target = !manual[1] ? 1 : !manual[0] ? 0 : -1;
+  if (target < 0) return resolved;
+  const other = resolved[1 - target];
+  const side = other.side ? OPPOSITE[other.side] : resolved[target].side ? OPPOSITE[resolved[target].side] : undefined;
+  const retry = side ? autoLogo(input, side) : { slot: { kind: 'none' } as LogoSlot };
+  const next = [...resolved];
+  next[target] = retry.slot.kind === 'none' || sameLogo(retry.slot, other.slot) ? { slot: { kind: 'none' } } : retry;
+  return next;
+}
+
+/** 사진 값과 디자인(overrides.design, 없으면 구버전 layout)으로 띠 칸을 만든다. */
 export function deriveSlots(input: FrameInputs, overrides: SlotOverrides = {}): FrameSlots {
   const iso = clean(input.iso);
   const normalizedIso = iso ? formatIso(iso) : '';
   const settings = exposureSettingsText(input, overrides.exposureSpec);
   const photographer = clean(input.photographer);
   const date = clean(input.date).replaceAll('-', '.');
-  const preset = CAPTION_LAYOUT_PRESETS[parseCaptionLayout(overrides.layout)];
-  const fields: Record<CaptionField, string> = {
+  const design = resolveStripDesign(overrides);
+  const fields: Record<StripField, string> = {
     settings, photographer: photographer ? `Shot by ©${photographer}` : '', date,
     camera: [input.camera?.brand, input.camera?.model].filter(Boolean).join(' '),
     lens: input.camera?.lens ?? '',
     film: input.film ? `${input.film.brand} ${input.film.name}`.trim() : '',
     iso: normalizedIso,
   };
-  function text(slot: TextSlot): string {
-    const definition = preset.slots[slot];
-    return definition.fields.map((field) => fields[field]).filter(Boolean).join(definition.separator);
+  const lines = {} as Record<TextSlot, LineParts>;
+  const texts = {} as Record<TextSlot, string>;
+  for (const slot of ['topLeft', 'bottomLeft', 'topRight', 'bottomRight'] as const) {
+    const definition = design.lines[slot];
+    const manual = overrides[slot] !== undefined;
+    // 빈 값 요소는 처음부터 없는 것으로 친다
+    const parts = manual ? [] : definition.items.flatMap((item) => fields[item.field] ? [{ field: item.field, text: fields[item.field], priority: item.priority }] : []);
+    lines[slot] = { parts, separator: definition.separator, manual };
+    texts[slot] = overrides[slot] ?? parts.map((part) => part.text).join(definition.separator);
   }
-  let autoLogo: LogoSlot = { kind: 'none' };
-  for (const source of preset.autoLogoOrder) {
-    const item = input[source];
-    if (item?.logoId) { autoLogo = { kind: 'image', logoId: item.logoId, source }; break; }
-    if (item?.brand) { autoLogo = { kind: 'text', text: item.brand }; break; }
-  }
-  const override = overrides.logo;
-  const sourceLogo = override?.kind === 'source' ? (override.source === 'camera' ? input.camera?.logoId : input.film?.logoId) : undefined;
-  const logo: LogoSlot = override?.kind === 'source'
-    ? sourceLogo ? { kind: 'image', logoId: sourceLogo, source: override.source } : { kind: 'none' }
-    : override ?? autoLogo;
+  const manual = design.logos.map((_, index) => overrides[LOGO_KEYS[index]] !== undefined);
+  const resolved = dedupeLogos(input, design.logos.map((item, index) => logoSlot(input, item.source, overrides[LOGO_KEYS[index]])), manual);
+  const logoSlots = resolved.map((item) => item.slot);
+  const logos: LogoPart[] = design.logos.flatMap((item, index) => logoSlots[index].kind === 'none' ? [] : [{ key: LOGO_KEYS[index], priority: item.priority, manual: manual[index], ...(resolved[index].side ? { side: resolved[index].side } : {}) }]);
   return {
-    topLeft: overrides.topLeft ?? text('topLeft'),
-    bottomLeft: overrides.bottomLeft ?? text('bottomLeft'),
-    topRight: overrides.topRight ?? text('topRight'),
-    bottomRight: overrides.bottomRight ?? text('bottomRight'),
-    logo,
+    ...texts,
+    logo: logoSlots[0] ?? { kind: 'none' },
+    ...(logoSlots.length > 1 ? { logo2: logoSlots[1] } : {}),
+    parts: { lines, logos, logoCount: design.logos.length },
   };
 }

@@ -34,8 +34,8 @@ describe('album image rendering', () => {
     } });
     const image = { naturalWidth: 6000, naturalHeight: 4000 } as HTMLImageElement;
     const slots = deriveSlots({ date: '', iso: '', aperture: '', shutter: '', photographer: '' });
-    const output = await renderAlbumImages(image, slots, null);
-    expect(mocks.drawFrame).toHaveBeenCalledWith(contexts[0], image, slots, null, 1, true, { rotate: 0, flipX: false });
+    const output = await renderAlbumImages(image, slots, new Map());
+    expect(mocks.drawFrame).toHaveBeenCalledWith(contexts[0], image, slots, new Map(), 1, true, { rotate: 0, flipX: false });
     expect(mocks.drawFrame).toHaveBeenCalledOnce();
     expect(encodes).toEqual([
       { width: 6000, height: 4420, type: 'image/jpeg', quality: 0.92 },
@@ -58,8 +58,8 @@ describe('album image rendering', () => {
     const image = { naturalWidth: 6000, naturalHeight: 4000 } as HTMLImageElement;
     const slots = deriveSlots({ date: '', iso: '', aperture: '', shutter: '', photographer: '' });
     const transform = { rotate: 90, flipX: true } as const;
-    const output = await renderAlbumImages(image, slots, null, transform);
-    expect(mocks.drawFrame).toHaveBeenCalledWith(expect.anything(), image, slots, null, 1, true, transform);
+    const output = await renderAlbumImages(image, slots, new Map(), transform);
+    expect(mocks.drawFrame).toHaveBeenCalledWith(expect.anything(), image, slots, new Map(), 1, true, transform);
     expect(encodes[0]).toEqual({ width: 4000, height: 6420 });
     expect(output).toMatchObject({ renderedWidth: 4000, renderedHeight: 6420 });
   });
@@ -76,8 +76,8 @@ describe('album image rendering', () => {
     const slots = deriveSlots({ date: '', iso: '', aperture: '', shutter: '', photographer: '' });
     const transform = { rotate: 180, flipX: false } as const;
     const inputs = { date: '', cameraId: 'none', filmId: 'none', iso: '', aperture: '', shutter: '', photographer: '', overrides: { transform } };
-    const prepared = await prepareAlbumPhoto({ original: new Blob(['o']) }, inputs, slots, null);
-    expect(mocks.drawFrame).toHaveBeenCalledWith(expect.anything(), expect.anything(), slots, null, 1, true, transform);
+    const prepared = await prepareAlbumPhoto({ original: new Blob(['o']) }, inputs, slots, new Map());
+    expect(mocks.drawFrame).toHaveBeenCalledWith(expect.anything(), expect.anything(), slots, new Map(), 1, true, transform);
     // 원본 크기는 변환과 무관하게 그대로 기록한다
     expect(prepared).toMatchObject({ width: 6000, height: 4000 });
   });

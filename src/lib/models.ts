@@ -1,3 +1,5 @@
+import type { StripDesign } from '@/lib/strip-design';
+
 export interface Camera {
   id: string;
   brand: string;
@@ -31,4 +33,6 @@ export interface PresetData {
   cameras: Camera[];
   films: Film[];
   logos: StoredLogo[];
+  /** 내 띠 디자인(백업·복원용). 없으면 디자인을 건드리지 않는다(구버전 백업) */
+  designs?: StripDesign[];
 }

@@ -52,6 +52,8 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .slot-popover-content > .astryx-field { flex: 1; min-width: 0; }
 .slot-popover-content > .astryx-button { align-self: end; }
 .slot-reset { justify-content: end; }
+/* 빈 곳이 모자라 띠 위에 히트 영역을 못 둔 로고 칸 — 띠 바로 아래 버튼 */
+.strip-logo-fallbacks { justify-content: end; padding-top: 8px; }
 .empty-state { width: 100%; position: relative; min-height: 400px; display: flex; align-items: end; overflow: hidden; }
 .empty-art { position: absolute; inset: 0; background-image: linear-gradient(0deg, #ffffff 0%, #ffffffd9 28%, #ffffff00 70%), url('/film-empty.webp'); background-position: center, center 48%; background-size: cover; }
 .empty-copy { position: relative; z-index: 1; padding: clamp(24px, 3vw, 42px); }
@@ -128,6 +130,26 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .file-picker-control { display: none; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); border: 0; }
 .preset-skeletons { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }
+.design-tab { padding-top: 16px; min-width: 0; }
+.design-panel { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr); gap: clamp(20px, 3vw, 40px); min-width: 0; max-height: calc(90dvh - 170px); overflow-y: auto; scrollbar-gutter: stable; }
+.design-list, .design-workspace, .design-editor, .design-preview { min-width: 0; }
+.design-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.design-item { justify-content: space-between; align-items: center; min-width: 0; }
+.design-item > .astryx-button { min-width: 0; justify-content: start; }
+.design-lines { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.design-line { min-width: 0; }
+.design-line-heading { align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.design-chip { min-width: 0; padding: 8px; border: 1px solid var(--color-border); }
+.design-chip-row { flex-wrap: wrap; align-items: center; min-width: 0; }
+.design-chip-name { min-width: 64px; }
+.design-test-values { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.design-preview-sticky { position: sticky; top: 0; z-index: 1; background: var(--color-background-surface); padding-bottom: 8px; border-bottom: 1px solid var(--color-border); }
+/* 띠와 그 위 얇은 사진 부분만 보이는 창 — canvas를 아래에 붙여 위쪽 사진을 잘라 낸다 */
+.design-preview-window { position: relative; width: 100%; overflow: hidden; background: #9a9a96; }
+.design-preview-canvas { position: absolute; left: 0; bottom: 0; display: block; width: 100%; height: auto; }
+.design-test-details > summary { cursor: pointer; padding: 4px 0; }
+.design-test-details[open] > summary { margin-bottom: 8px; }
+.design-readonly { align-items: center; flex-wrap: wrap; }
 .album-section { min-width: 0; }
 .album-pages { display: flex; flex-direction: column; gap: 16px; }
 .collage-grid { position: relative; width: 100%; min-width: 0; }
@@ -196,6 +218,9 @@ body { background: var(--color-background-body); color: var(--color-text-primary
   .preset-modal-body { overflow-y: auto; scrollbar-gutter: stable; }
   .preset-items-scroll { max-height: none; }
   .preset-columns { gap: 28px; }
+  .design-panel { grid-template-columns: 1fr; max-height: none; overflow: visible; }
+  .design-lines { grid-template-columns: 1fr; }
+  .design-preview-sticky { position: static; }
   .form-actions { grid-column: auto; }
 }
 @media (max-width: 400px) {

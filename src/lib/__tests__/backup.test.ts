@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseBackup, serializeBackup } from '@/lib/backup';
 import type { PresetData } from '@/lib/models';
+import { BUILTIN_STRIP_DESIGNS, type StripDesign } from '@/lib/strip-design';
 
 const data: PresetData = {
   cameras: [{ id: 'camera', brand: 'Brand', model: 'Model', lens: '', logoId: 'logo' }],
@@ -51,5 +52,25 @@ describe('backup camera exposure', () => {
     expect(old.cameras[0]).toEqual({ id: 'c', brand: 'B', model: 'M', lens: '' });
     const wrong = parseBackup(JSON.stringify({ ...base, cameras: [{ id: 'c', brand: 'B', model: 'M', lens: '', autoExposure: 'yes', apertureSpec: 5, shutterSpec: null }] }));
     expect(wrong.cameras[0]).toEqual({ id: 'c', brand: 'B', model: 'M', lens: '' });
+  });
+});
+
+describe('backup strip designs', () => {
+  const design: StripDesign = { ...BUILTIN_STRIP_DESIGNS.camera, id: 'mine', name: '내 디자인', logos: [{ source: 'camera', priority: 1 }, { source: 'film-first', priority: 3 }] };
+  it('round-trips my designs', async () => {
+    const restored = parseBackup(await serializeBackup({ ...data, designs: [design] }));
+    expect(restored.designs).toEqual([design]);
+  });
+  it('restores an old backup without designs and leaves the key out', async () => {
+    const restored = parseBackup(await serializeBackup(data));
+    expect(restored).not.toHaveProperty('designs');
+    expect(JSON.parse(await serializeBackup(data))).not.toHaveProperty('designs');
+  });
+  it('rejects broken, built-in, or duplicate designs', async () => {
+    const json = JSON.parse(await serializeBackup({ ...data, designs: [design] }));
+    expect(() => parseBackup(JSON.stringify({ ...json, designs: [{ ...design, logos: [{ source: 'lens', priority: 1 }] }] }))).toThrow();
+    expect(() => parseBackup(JSON.stringify({ ...json, designs: [{ ...design, id: 'classic' }] }))).toThrow();
+    expect(() => parseBackup(JSON.stringify({ ...json, designs: [design, design] }))).toThrow();
+    expect(() => parseBackup(JSON.stringify({ ...json, designs: 'x' }))).toThrow();
   });
 });

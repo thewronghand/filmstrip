@@ -3,10 +3,10 @@ import { albumExportAction, canShareFiles, currentExportPlatform, downloadFilesS
 import type { AlbumInputs } from '@/lib/album';
 import { placeholderColumnAvailable } from '@/lib/album-placeholder';
 import { disablePublicColumn, isMissingPublicColumn, publicColumnAvailable, retryWithoutMissingColumns } from '@/lib/album-visibility';
-import { parseCaptionLayout } from '@/lib/caption-presets';
 import { deleteObjectBatches } from '@/lib/storage-objects';
 import { requestDownloadUrls } from '@/lib/storage';
-import { exposureSpecKey, type FrameSlots, type SlotOverrides } from '@/lib/slots';
+import { resolveStripDesign, stripDesignKey } from '@/lib/strip-design';
+import { exposureSpecKey, type FrameSlots, type LogoOverride, type SlotOverrides } from '@/lib/slots';
 import { isDefaultTransform, parsePhotoTransform, transformKey, type PhotoTransform } from '@/lib/transform';
 import { createClient } from '@/lib/supabase/browser';
 
@@ -120,9 +120,10 @@ export function withPhotoTransform(inputs: AlbumInputs, transform: PhotoTransfor
 export interface EditorSnapshot { original: Blob | null; inputs: string; originals?: readonly Blob[]; transforms?: readonly string[] }
 export function editorSnapshot(original: Blob | null, inputs: AlbumInputs, slots: FrameSlots): EditorSnapshot {
   const { date, cameraId, filmId, iso, aperture, shutter, photographer, overrides } = inputs;
-  const logo = overrides.logo;
-  const renderedLogo = slots.logo;
-  return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, parseCaptionLayout(overrides.layout), overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, logo?.kind, logo?.kind === 'source' ? logo.source : logo?.kind === 'text' ? logo.text : null, slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, renderedLogo, transformKey(overrides.transform), exposureSpecKey(overrides.exposureSpec)]) };
+  const logoKey = (logo: LogoOverride | undefined) => [logo?.kind, logo?.kind === 'source' ? logo.source : logo?.kind === 'text' ? logo.text : null];
+  // 디자인은 스냅숏 내용까지 비교한다(같은 ID라도 내용이 다르면 변경)
+  const design = resolveStripDesign(overrides);
+  return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, stripDesignKey(design), overrides.designId ?? design.id, overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, ...logoKey(overrides.logo), ...logoKey(overrides.logo2), slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, slots.logo, slots.logo2 ?? null, transformKey(overrides.transform), exposureSpecKey(overrides.exposureSpec)]) };
 }
 export function editorBatchSnapshot(originals: readonly Blob[], inputs: AlbumInputs, slots: FrameSlots, transforms: readonly (PhotoTransform | undefined)[] = []): EditorSnapshot {
   return { ...editorSnapshot(originals[0] ?? null, inputs, slots), originals: [...originals], transforms: originals.map((_, index) => transformKey(transforms[index])) };

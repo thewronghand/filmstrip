@@ -15,21 +15,30 @@ import { Layout, LayoutContent, LayoutFooter } from '@astryxdesign/core/Layout';
 import { Popover } from '@astryxdesign/core/Popover';
 import { ScrollableArea } from '@astryxdesign/core/ScrollableArea';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
+import { Tab, TabList } from '@astryxdesign/core/TabList';
 import { Text } from '@astryxdesign/core/Text';
 import { useToast } from '@astryxdesign/core/Toast';
 import { VStack } from '@astryxdesign/core/VStack';
-import { useRef, useState, type FormEvent } from 'react';
+import { useCallback, useRef, useState, type FormEvent } from 'react';
 import { ActionButton } from '@/components/ActionButton';
 import { LogoThumbnail } from '@/components/LogoThumbnail';
 import { describeError } from '@/lib/errors';
 import { PresetForm, type PresetDraft, type PresetKind } from '@/components/PresetForm';
+import { StripDesignsPanel } from '@/components/StripDesignsPanel';
 import { parseBackup } from '@/lib/backup';
 import { defaultLogoSearch, downloadLogo, emptyLogoSearch, prepareUploadedLogo, searchLogos, updateLogoSearch, type LogoCandidate } from '@/lib/commons';
 import type { Camera, Film, PresetData, StoredLogo } from '@/lib/models';
+import type { StripDesign } from '@/lib/strip-design';
+import { stripDesignsAvailable } from '@/lib/strip-designs-repo';
 import { cameraExposureAvailable, deletePreset, readPresets, replacePresets, savePreset, type RestoreProgress } from '@/lib/presets-repo';
 
 interface DeleteTarget { kind: PresetKind; id: string }
-interface Props { isOpen: boolean; onOpenChange: (open: boolean) => void; data: PresetData; loading: boolean; onDataChange: (data: PresetData) => void }
+interface Props {
+  isOpen: boolean; onOpenChange: (open: boolean) => void; data: PresetData; loading: boolean; onDataChange: (data: PresetData) => void;
+  /** 내 띠 디자인과 그 변경·저장 알림 */
+  designs: StripDesign[]; onDesignsChange: (designs: StripDesign[]) => void; onDesignSaved: (design: StripDesign) => void;
+}
+type PresetTab = 'presets' | 'designs';
 
 function newDraft(kind: PresetKind, preset?: Camera | Film): PresetDraft {
   const brand = preset?.brand ?? '';
@@ -49,7 +58,19 @@ function cameraExposure(draft: PresetDraft): Pick<Camera, 'autoExposure' | 'aper
   return { ...(draft.autoExposure ? { autoExposure: true } : {}), ...(apertureSpec ? { apertureSpec } : {}), ...(shutterSpec ? { shutterSpec } : {}) };
 }
 
-export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChange }: Props) {
+/** 백업 가져오기 확인 문구 — 띠 디자인이 든 백업이면 디자인 교체도 개수와 함께 알린다. */
+export function restoreDescription(data: PresetData | null): string {
+  const base = `카메라 ${data?.cameras.length ?? 0}개와 필름 ${data?.films.length ?? 0}개로 기존 프리셋과 로고를 교체합니다. 백업에 없는 카메라·필름은 삭제되고, 앨범 사진의 해당 연결이 끊깁니다.`;
+  return data?.designs ? `${base} 내 띠 디자인도 백업의 ${data.designs.length}개로 교체하고, 백업에 없는 디자인은 삭제합니다.` : base;
+}
+
+export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChange, designs, onDesignsChange, onDesignSaved }: Props) {
+  const [tab, setTab] = useState<PresetTab>('presets');
+  const [designDirty, setDesignDirty] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  // 닫기 확인 후 띠 디자인 편집 상태를 버리려고 패널을 다시 마운트한다
+  const [designSession, setDesignSession] = useState(0);
+  const changeDesignDirty = useCallback((dirty: boolean) => setDesignDirty(dirty), []);
   const [draft, setDraft] = useState<PresetDraft | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [logoSearch, setLogoSearch] = useState(emptyLogoSearch);
@@ -85,6 +106,9 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
   async function refreshAfterFailure() { try { await refresh(); } catch { /* Preserve the original error. */ } }
   function changeOpen(open: boolean) {
     if (working || (!open && drawerOpen)) return;
+    // 저장하지 않은 띠 디자인이 있으면 편집기 닫기처럼 확인을 받는다
+    if (!open && designDirty) { setConfirmClose(true); return; }
+    if (!open) { setDesignSession((value) => value + 1); setDesignDirty(false); setTab('presets'); }
     if (!open) { clearForm(); setRestoreData(null); setDeleteTarget(null); setError(''); setWarning(''); }
     onOpenChange(open);
   }
@@ -177,8 +201,10 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
     if (!restoreData || working) return;
     setWorking(true); setError('');
     try {
-      await replacePresets(restoreData, setRestoreProgress); await refresh(); setRestoreData(null);
+      const { designsSkipped, designsFailed } = await replacePresets(restoreData, setRestoreProgress); await refresh(); setRestoreData(null);
       toast({ body: '백업을 가져왔습니다.', uniqueID: 'backup-import' });
+      if (designsSkipped) setWarning('띠 디자인은 DB 업데이트 전이라 가져오지 못했습니다. 카메라·필름은 교체됐습니다.');
+      else if (designsFailed) setWarning('띠 디자인은 가져오지 못했습니다. 카메라·필름은 교체됐습니다.');
     } catch (failure) { await refreshAfterFailure(); setError(describeError(failure)); setRestoreData(null); }
     finally { setWorking(false); setRestoreProgress(null); }
   }
@@ -204,6 +230,11 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
       <VStack role="status" aria-live="polite">{error && <Banner status="error" title={error} container="section" />}</VStack>
       {warning && <VStack role="status" aria-live="polite"><Banner status="warning" title={warning} container="section" /></VStack>}
       <FileInput label="백업 가져오기" isLabelHidden ref={importInput} value={null} accept="application/json,.json" onChange={(files) => { void requestRestore(Array.isArray(files) ? files[0] : files ?? undefined); }} containerClassName="file-picker-control" />
+        <TabList value={tab} onChange={(value) => setTab(value === 'designs' ? 'designs' : 'presets')} role="tablist" hasDivider>
+          <Tab id="preset-tab-presets-trigger" value="presets" label="카메라·필름" panelId="preset-tab-presets" />
+          <Tab id="preset-tab-designs-trigger" value="designs" label="띠 디자인" panelId="preset-tab-designs" />
+        </TabList>
+        <div id="preset-tab-presets" role="tabpanel" aria-labelledby="preset-tab-presets-trigger" hidden={tab !== 'presets'}>
         <Grid className="preset-columns">
           <VStack as="section" className="preset-list" aria-labelledby="camera-title">
             <HStack className="section-heading"><Heading level={2} id="camera-title">카메라</Heading>{formTrigger('camera')}</HStack>
@@ -214,9 +245,15 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
             <ScrollableArea label="필름 목록" className="preset-items-scroll"><VStack className="preset-items">{loading ? <div className="preset-skeletons" aria-label="필름 불러오는 중">{[0, 1, 2].map((i) => <Skeleton key={i} height={54} radius="none" index={i} />)}</div> : data.films.map((film) => <HStack as="article" key={film.id} className="preset-item"><HStack className="preset-item-main"><LogoThumbnail logo={data.logos.find((logo) => logo.id === film.logoId)} className="preset-logo" /><VStack className="preset-item-copy"><Text as="p" type="supporting">{film.brand}</Text><Heading level={3}>{film.name}</Heading><Text as="p" type="supporting">ISO {film.iso}</Text></VStack></HStack><HStack className="item-actions">{formTrigger('film', film)}{deletePopover('film', film)}</HStack></HStack>)}</VStack></ScrollableArea>
           </VStack>
         </Grid>
+        </div>
+        {/* 탭을 옮겨도 편집 중인 디자인이 남도록 숨기기만 한다 */}
+        <div id="preset-tab-designs" role="tabpanel" aria-labelledby="preset-tab-designs-trigger" hidden={tab !== 'designs'} className="design-tab">
+          <StripDesignsPanel key={designSession} designs={designs} available={stripDesignsAvailable()} cameras={data.cameras} films={data.films} logos={data.logos} onDesignsChange={onDesignsChange} onDesignSaved={onDesignSaved} onDirtyChange={changeDesignDirty} />
+        </div>
     </VStack>}
   </Dialog>
-    <AlertDialog isOpen={Boolean(restoreData)} onOpenChange={(open) => { if (!open && !working) setRestoreData(null); }} title="백업 가져오기" description={restoreProgress ? (restoreProgress.stage === 'upload' ? `로고 업로드 ${Math.min(restoreProgress.completed + 1, restoreProgress.total)}/${restoreProgress.total} · ${restoreProgress.percent}%` : '프리셋 저장 중...') : `카메라 ${restoreData?.cameras.length ?? 0}개와 필름 ${restoreData?.films.length ?? 0}개로 기존 프리셋과 로고를 교체합니다. 백업에 없는 카메라·필름은 삭제되고, 앨범 사진의 해당 연결이 끊깁니다.`} actionLabel="교체" cancelLabel="취소" isActionLoading={working} onAction={() => { void confirmRestore(); }} />
+    <AlertDialog isOpen={confirmClose} onOpenChange={(open) => { if (!open) setConfirmClose(false); }} title="프리셋 닫기" description="저장하지 않은 띠 디자인이 사라집니다." actionLabel="닫기" cancelLabel="취소" onAction={() => { setConfirmClose(false); setDesignDirty(false); setDesignSession((value) => value + 1); setTab('presets'); clearForm(); setRestoreData(null); setDeleteTarget(null); setError(''); setWarning(''); onOpenChange(false); }} />
+    <AlertDialog isOpen={Boolean(restoreData)} onOpenChange={(open) => { if (!open && !working) setRestoreData(null); }} title="백업 가져오기" description={restoreProgress ? (restoreProgress.stage === 'upload' ? `로고 업로드 ${Math.min(restoreProgress.completed + 1, restoreProgress.total)}/${restoreProgress.total} · ${restoreProgress.percent}%` : '프리셋 저장 중...') : restoreDescription(restoreData)} actionLabel="교체" cancelLabel="취소" isActionLoading={working} onAction={() => { void confirmRestore(); }} />
     <Drawer className="preset-drawer" isOpen={drawerOpen} onOpenChange={changeDrawerOpen} label={drawerTitle} side="end" width={420} hasScrim purpose={dirty ? 'form' : 'info'}>
       <Layout defaultHasDividers={false}
         header={<DrawerHeader title={drawerTitle} onOpenChange={changeDrawerOpen} hasDivider={false} />}

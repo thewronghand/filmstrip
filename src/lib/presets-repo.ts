@@ -1,6 +1,7 @@
 import { loadImage } from '@/lib/download';
 import type { Camera, Film, PresetData, StoredLogo } from '@/lib/models';
 import { cameraFromRow, cameraToRow, filmFromRow, filmToRow, logoFromRow, logoToRow, type CameraRow, type FilmRow, type LogoRow } from '@/lib/preset-mapping';
+import { replaceStripDesigns } from '@/lib/strip-designs-repo';
 import { deleteObjectBatches, downloadObjectsPartial, uploadObject } from '@/lib/storage-objects';
 import { createClient } from '@/lib/supabase/browser';
 
@@ -172,7 +173,12 @@ async function cleanupReplacedKeys(client: Client, before: PresetRows, replacedI
   for (const key of oldKeys) logoCache.delete(key);
 }
 
-export async function replacePresets(data: PresetData, onProgress?: (progress: RestoreProgress) => void): Promise<void> {
+/**
+ * 띠 디자인 결과 — 카메라·필름 교체가 끝난 뒤 따로 처리해, 디자인만 못 가져와도 복원 전체를 실패로 보지 않는다.
+ * designsSkipped: 0006 전 DB라 건너뜀, designsFailed: 디자인 저장 중 오류.
+ */
+export interface RestoreResult { designsSkipped: boolean; designsFailed: boolean }
+export async function replacePresets(data: PresetData, onProgress?: (progress: RestoreProgress) => void): Promise<RestoreResult> {
   const client = createClient();
   const generation = cacheGeneration;
   const before = await readRows(client);
@@ -221,4 +227,8 @@ export async function replacePresets(data: PresetData, onProgress?: (progress: R
     else if (writeRejected) await cleanupFailedUploads(client, pendingKeys);
     throw error;
   }
+  // 띠 디자인이 든 백업만 디자인을 교체한다(구버전 백업은 그대로 둔다). 0006 전 DB면 건너뛴다.
+  if (!data.designs) return { designsSkipped: false, designsFailed: false };
+  try { return { designsSkipped: !(await replaceStripDesigns(data.designs)), designsFailed: false }; }
+  catch { return { designsSkipped: false, designsFailed: true }; }
 }
