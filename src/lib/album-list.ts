@@ -1,20 +1,10 @@
-// 앨범 목록보기의 순수 로직 — 표시 문자열, 선택 정리, 일괄 삭제 결과, 다운로드 파일명, 보기 기억.
+// 앨범 목록보기의 순수 로직 — 표시 문자열, 선택 정리, 일괄 삭제 결과, 다운로드 파일명(보기 기억은 album-view).
 import { renderedFilename, type AlbumItem } from '@/lib/album-gallery';
 import { uniqueExportNames } from '@/lib/batch-export';
 import type { Camera, Film } from '@/lib/models';
 import { exposureSettingsText, parseExposureSpec } from '@/lib/slots';
 
-export type AlbumViewMode = 'grid' | 'list';
-const VIEW_STORAGE_KEY = 'filmstrip.album-view';
 export const EMPTY_CELL = '—';
-
-/** 지난 보기 선택. 저장소를 못 쓰거나 값이 이상하면 격자. */
-export function readAlbumViewMode(): AlbumViewMode {
-  try { return window.localStorage.getItem(VIEW_STORAGE_KEY) === 'list' ? 'list' : 'grid'; } catch { return 'grid'; }
-}
-export function writeAlbumViewMode(mode: AlbumViewMode): void {
-  try { window.localStorage.setItem(VIEW_STORAGE_KEY, mode); } catch { /* 기억하지 못해도 전환은 된다. */ }
-}
 
 export function cameraName(id: string | null | undefined, cameras: readonly Camera[]): string {
   const camera = id ? cameras.find((item) => item.id === id) : undefined;
@@ -36,12 +26,14 @@ export function albumSettingsText(item: Pick<AlbumItem, 'camera_id' | 'iso' | 'a
 export function takenOnText(value: string | null | undefined): string {
   return value ? value.replaceAll('-', '.') : EMPTY_CELL;
 }
-/** 저장 시각을 내 시간대의 날짜로. */
+// 저장일은 한국 시간 고정 — 서버(UTC)와 브라우저가 같은 날짜를 그려야 하이드레이션이 어긋나지 않는다(개인용이라 KST 하나)
+const SEOUL_DATE = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' });
+/** 저장 시각을 한국 시간 날짜로(`2026.11.25`). */
 export function savedOnText(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return EMPTY_CELL;
-  const pad = (number: number) => String(number).padStart(2, '0');
-  return `${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(date.getDate())}`;
+  const parts = Object.fromEntries(SEOUL_DATE.formatToParts(date).map((part) => [part.type, part.value]));
+  return `${parts.year}.${parts.month}.${parts.day}`;
 }
 
 /** 목록에 없는 id를 선택에서 뺀다. 바뀐 게 없으면 같은 Set을 돌려준다. */

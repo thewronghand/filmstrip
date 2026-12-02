@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initialAlbumPages, reduceAlbumPages, renderedFilename, type AlbumItem } from '@/lib/album-gallery';
-import { albumSettingsText, bulkDeleteFailureMessage, bulkDownloadNames, cameraName, deleteSequentially, filmName, pruneSelection, readAlbumViewMode, takenOnText, writeAlbumViewMode } from '@/lib/album-list';
+import { albumSettingsText, bulkDeleteFailureMessage, bulkDownloadNames, cameraName, deleteSequentially, filmName, pruneSelection, savedOnText, takenOnText } from '@/lib/album-list';
+import { ALBUM_VIEW_COOKIE, migrateLegacyAlbumViewMode, parseAlbumViewMode, writeAlbumViewMode } from '@/lib/album-view';
 import type { Camera, Film } from '@/lib/models';
 import { deriveSlots } from '@/lib/slots';
 
@@ -36,6 +37,13 @@ describe('album list settings text', () => {
     expect(filmName(undefined, films)).toBe('—');
     expect(takenOnText('2026-11-25')).toBe('2026.11.25');
     expect(takenOnText(null)).toBe('—');
+  });
+  it('formats the saved date in Korea time regardless of the runtime time zone', () => {
+    // UTC 20시는 한국 시간으로 다음 날 05시 — 서버(UTC)와 브라우저(KST)가 갈리는 시각
+    expect(savedOnText('2026-11-24T20:00:00Z')).toBe('2026.11.25');
+    expect(savedOnText('2026-11-24T14:59:59Z')).toBe('2026.11.24');
+    expect(savedOnText('2026-12-31T15:00:00Z')).toBe('2027.01.01');
+    expect(savedOnText('nope')).toBe('—');
   });
 });
 
@@ -97,17 +105,39 @@ describe('album list download names', () => {
   });
 });
 
-describe('album view mode memory', () => {
-  it('reads and writes the last view', () => {
-    const store = new Map<string, string>();
-    vi.stubGlobal('window', { localStorage: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value); } } });
-    expect(readAlbumViewMode()).toBe('grid');
-    writeAlbumViewMode('list');
-    expect(readAlbumViewMode()).toBe('list');
+describe('album view mode memory (cookie)', () => {
+  function memoryStorage(initial: Record<string, string>) {
+    const store = new Map(Object.entries(initial));
+    return { store, getItem: (key: string) => store.get(key) ?? null, removeItem: (key: string) => { store.delete(key); } };
+  }
+  it('parses the cookie value and falls back to the grid', () => {
+    expect(parseAlbumViewMode('list')).toBe('list');
+    expect(parseAlbumViewMode('grid')).toBe('grid');
+    expect(parseAlbumViewMode(undefined)).toBe('grid');
+    expect(parseAlbumViewMode('LIST')).toBe('grid');
   });
-  it('falls back to the grid when storage is blocked', () => {
-    vi.stubGlobal('window', { get localStorage() { throw new Error('blocked'); } });
-    expect(readAlbumViewMode()).toBe('grid');
-    expect(() => writeAlbumViewMode('list')).not.toThrow();
+  it('writes a long-lived first-party cookie readable by the server', () => {
+    const target = { cookie: '' };
+    writeAlbumViewMode('list', target);
+    expect(target.cookie).toBe(`${ALBUM_VIEW_COOKIE}=list; Path=/; Max-Age=31536000; SameSite=Lax`);
+  });
+  it('moves the legacy localStorage choice into the cookie once', () => {
+    const storage = memoryStorage({ 'filmstrip.album-view': 'list' });
+    const target = { cookie: 'other=1' };
+    expect(migrateLegacyAlbumViewMode(storage, target)).toBe('list');
+    expect(target.cookie).toContain(`${ALBUM_VIEW_COOKIE}=list`);
+    expect(storage.store.has('filmstrip.album-view')).toBe(false);
+    expect(migrateLegacyAlbumViewMode(storage, target)).toBeNull();
+  });
+  it('keeps an existing cookie and only clears the legacy value', () => {
+    const storage = memoryStorage({ 'filmstrip.album-view': 'list' });
+    const target = { cookie: `${ALBUM_VIEW_COOKIE}=grid` };
+    expect(migrateLegacyAlbumViewMode(storage, target)).toBeNull();
+    expect(target.cookie).toBe(`${ALBUM_VIEW_COOKIE}=grid`);
+    expect(storage.store.size).toBe(0);
+  });
+  it('ignores blocked storage', () => {
+    const blocked = { getItem: () => { throw new Error('blocked'); }, removeItem: () => { throw new Error('blocked'); } };
+    expect(migrateLegacyAlbumViewMode(blocked, { cookie: '' })).toBeNull();
   });
 });

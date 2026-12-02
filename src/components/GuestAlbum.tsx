@@ -11,6 +11,8 @@ import { ActionButton } from '@/components/ActionButton';
 import { CollageGrid } from '@/components/CollageGrid';
 import { Header } from '@/components/Header';
 import { describeError } from '@/lib/errors';
+import type { GuestInitialAlbum } from '@/lib/home-initial';
+import { imageLoadHandlers } from '@/lib/image-settle';
 import { albumPageLayoutPhotos } from '@/lib/layouts/collage';
 import { publicPhotoLabel, PUBLIC_ALBUM_PAGE_SIZE, type PublicAlbumItem } from '@/lib/public-album';
 import { fetchPublicAlbumPage, requestPublicImageUrls } from '@/lib/public-album-client';
@@ -18,7 +20,8 @@ import { fetchPublicAlbumPage, requestPublicImageUrls } from '@/lib/public-album
 // 비로그인 게스트용 읽기 전용 앨범 — 공개 라우트(/api/public/*)만 쓰고, 편집·내보내기·삭제·백필은 없다.
 const THUMBNAIL_RENEW_MS = 55 * 60 * 1000;
 
-interface Props { onSignIn: () => void; authMessage: string }
+// initial: 서버가 렌더한 첫 페이지와 썸네일 서명 URL(없으면 지금처럼 브라우저가 받는다)
+interface Props { onSignIn: () => void; authMessage: string; initial?: GuestInitialAlbum | null }
 
 function GuestPage({ items, renderPhoto }: { items: PublicAlbumItem[]; renderPhoto: (id: string) => ReactNode }) {
   const pages = useMemo(() => [albumPageLayoutPhotos(items.map((item) => ({ id: item.id, width: item.thumbnail_width, height: item.thumbnail_height })), false)], [items]);
@@ -32,7 +35,7 @@ function GuestTile({ item, url, onView, onImageError, onImageLoad }: { item: Pub
   return <>
     {item.placeholder && <img className="album-placeholder" src={item.placeholder} alt="" aria-hidden="true" />}
     {visibleUrl && <img key={`${item.id}:visible`} className="album-image" src={visibleUrl} alt="" width={item.thumbnail_width} height={item.thumbnail_height} />}
-    {pendingUrl && <img key={`${item.id}:pending`} className={`album-image album-image-pending${visibleUrl ? ' album-image-no-transition' : ''}`} src={pendingUrl} alt="" width={item.thumbnail_width} height={item.thumbnail_height} onLoad={() => { setVisibleUrl(pendingUrl); onImageLoad(); }} onError={onImageError} />}
+    {pendingUrl && <img key={`${item.id}:pending`} className={`album-image album-image-pending${visibleUrl ? ' album-image-no-transition' : ''}`} src={pendingUrl} alt="" width={item.thumbnail_width} height={item.thumbnail_height} {...imageLoadHandlers(() => { setVisibleUrl(pendingUrl); onImageLoad(); }, onImageError)} />}
     <button type="button" className="album-view" aria-label={`앨범 사진 보기: ${publicPhotoLabel(item)}`} onClick={onView} />
   </>;
 }
@@ -62,23 +65,26 @@ function GuestDetail({ item, thumbnailUrl, onClose }: { item: PublicAlbumItem; t
   </Dialog>;
 }
 
-export function GuestAlbum({ onSignIn, authMessage }: Props) {
-  const [pages, setPages] = useState<PublicAlbumItem[][]>([]);
-  const [loading, setLoading] = useState(true);
+export function GuestAlbum({ onSignIn, authMessage, initial = null }: Props) {
+  const [pages, setPages] = useState<PublicAlbumItem[][]>(() => initial?.items.length ? [initial.items] : []);
+  const [loading, setLoading] = useState(!initial);
   const [moreLoading, setMoreLoading] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
-  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(initial ? initial.items.length === PUBLIC_ALBUM_PAGE_SIZE : false);
+  const [offset, setOffset] = useState(initial?.items.length ?? 0);
   const [error, setError] = useState('');
-  const [urls, setUrls] = useState<Record<string, string>>({});
+  const [urls, setUrls] = useState<Record<string, string>>(() => ({ ...initial?.urls }));
   const [detailId, setDetailId] = useState<string | null>(null);
   const mounted = useRef(true);
   const retries = useRef(new Map<string, number>());
   const items = useMemo(() => pages.flat(), [pages]);
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
-  const urlsRef = useRef<Record<string, string>>({});
+  const urlsRef = useRef<Record<string, string>>({ ...initial?.urls });
+  // 서버가 첫 페이지를 줬으면 다시 받지 않는다(처음 마운트 때 한 번만 본다)
+  const hasInitial = useRef(Boolean(initial));
 
   useEffect(() => {
     mounted.current = true;
+    if (hasInitial.current) return () => { mounted.current = false; };
     let cancelled = false;
     fetchPublicAlbumPage(0).then((page) => {
       if (cancelled) return;

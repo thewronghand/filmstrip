@@ -9,17 +9,20 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { TableSelectionToolbar } from '@astryxdesign/core/Table';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ActionButton } from '@/components/ActionButton';
 import { AlbumDetail } from '@/components/AlbumDetail';
 import { AlbumList } from '@/components/AlbumList';
 import { CollageGrid } from '@/components/CollageGrid';
 import { InstaExportDialog } from '@/components/InstaExportDialog';
 import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, prepareAlbumShareBatch, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type AlbumPages, type AlbumPagesAction, type PreparedShare, updateAlbumPhotoPublic } from '@/lib/album-gallery';
-import { bulkDeleteFailureMessage, bulkDownloadNames, deleteSequentially, pruneSelection, readAlbumViewMode, writeAlbumViewMode, type AlbumViewMode } from '@/lib/album-list';
+import { bulkDeleteFailureMessage, bulkDownloadNames, deleteSequentially, pruneSelection } from '@/lib/album-list';
+import { migrateLegacyAlbumViewMode, writeAlbumViewMode, type AlbumViewMode } from '@/lib/album-view';
 import { backfillAlbumPlaceholder } from '@/lib/album-placeholder';
 import { createFileOutput } from '@/lib/batch-export';
 import { describeError } from '@/lib/errors';
+import type { OwnerInitialAlbum } from '@/lib/home-initial';
+import { imageLoadHandlers } from '@/lib/image-settle';
 import { afterShareOutcome, bulkExportActions, currentExportPlatform, hasFileShare, SHARE_CHUNK_SIZE, singleExportButtons, type AlbumExportIntent, type ExportPlatform } from '@/lib/export-platform';
 import { albumPageLayoutPhotos, CREATE_TILE_ID } from '@/lib/layouts/collage';
 import type { LayoutPhoto } from '@/lib/layouts/types';
@@ -27,7 +30,8 @@ import type { Camera, Film } from '@/lib/models';
 import { requestDownloadUrls } from '@/lib/storage';
 
 export interface AlbumGridChange extends AlbumChange { afterId?: string; beforeId?: string }
-interface Props { disabled: boolean; createDisabled: boolean; changes: AlbumGridChange[]; onChangeHandled: (sequence: number) => void; onCreate: () => void; onOpen: (item: AlbumItem, thumbnailUrl?: string) => Promise<void>; onDeleted: (id: string) => void; cameras: readonly Camera[]; films: readonly Film[] }
+// initialPage: 서버가 렌더한 첫 페이지와 썸네일 서명 URL(없으면 지금처럼 브라우저가 받는다). initialView: 쿠키의 보기 선택
+interface Props { initialPage?: OwnerInitialAlbum | null; initialView?: AlbumViewMode; disabled: boolean; createDisabled: boolean; changes: AlbumGridChange[]; onChangeHandled: (sequence: number) => void; onCreate: () => void; onOpen: (item: AlbumItem, thumbnailUrl?: string) => Promise<void>; onDeleted: (id: string) => void; cameras: readonly Camera[]; films: readonly Film[] }
 
 // 저장 알림은 한 장당 한 건만 보내고, 이미 저장된 같은 묶음의 이웃으로 자리를 정한다.
 export function albumSaveChange(photos: readonly { id: string }[], saved: ReadonlyMap<string, { id: string }>, photoId: string, id: string, kind: 'insert' | 'update', sequence: number): AlbumGridChange {
@@ -63,6 +67,9 @@ export function expiredShareNotice(preparedCount: number, queuedCount: number): 
   return queuedCount > 0 ? `남은 ${preparedCount + queuedCount}장 공유가 취소됐습니다.` : null;
 }
 const SHARE_READY_MS = 2 * 60 * 1000;
+function subscribeNothing() { return () => {}; }
+const serverPlatform = (): ExportPlatform => 'desktop';
+const serverFileShare = () => false;
 const THUMBNAIL_RENEW_MS = 55 * 60 * 1000;
 
 export function Tile({ item, url, disabled, platform = 'desktop', fileShare = false, onView, onOpen, onExport, onDelete, onImageError, onImageLoad }: {
@@ -81,11 +88,11 @@ export function Tile({ item, url, disabled, platform = 'desktop', fileShare = fa
       const visible = source === visibleUrl;
       const noTransition = visible ? visibleImage?.renewed : Boolean(visibleImage);
       const nonCors = nonCorsUrls.has(source);
-      return <img key={`${source}:${nonCors ? 'display' : 'cors'}`} className={`album-image${visible ? '' : ' album-image-pending'}${noTransition ? ' album-image-no-transition' : ''}`} crossOrigin={nonCors ? undefined : 'anonymous'} src={source} alt="" width={item.thumbnail_width} height={item.thumbnail_height} onLoad={visible ? undefined : (event) => { setVisibleImage({ url: source, renewed: Boolean(visibleImage) }); onImageLoad(event.currentTarget); }} onError={() => {
+      return <img key={`${source}:${nonCors ? 'display' : 'cors'}`} className={`album-image${visible ? '' : ' album-image-pending'}${noTransition ? ' album-image-no-transition' : ''}`} crossOrigin={nonCors ? undefined : 'anonymous'} src={source} alt="" width={item.thumbnail_width} height={item.thumbnail_height} {...imageLoadHandlers((image) => { if (!visible) { setVisibleImage({ url: source, renewed: Boolean(visibleImage) }); onImageLoad(image); } }, () => {
         // A cached non-CORS response or a CORS configuration error must not hide the photo.
         if (!nonCors) setNonCorsUrls((current) => new Set(current).add(source));
         else onImageError();
-      }} />;
+      })} />;
     })}
     {!item.is_public && <span className="album-private-badge" aria-hidden="true"><Icon icon={LockClosedIcon} /></span>}
     <button type="button" className="album-view" data-album-photo-id={item.id} aria-label={`앨범 사진 보기: ${label}${item.is_public ? '' : ' (비공개)'}`} disabled={disabled} onClick={onView} />
@@ -112,10 +119,10 @@ function AlbumPageGrid({ page, first, renderPhoto }: { page: AlbumPage; first: b
   return <CollageGrid pages={photos} renderPhoto={renderPhoto} />;
 }
 
-export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, onCreate, onOpen, onDeleted, cameras, films }: Props) {
-  const [album, dispatch] = useReducer(reduceOrderedAlbumPages, initialAlbumPages);
+export function AlbumGrid({ initialPage = null, initialView = 'grid', disabled, createDisabled, changes, onChangeHandled, onCreate, onOpen, onDeleted, cameras, films }: Props) {
+  const [album, dispatch] = useReducer(reduceOrderedAlbumPages, initialPage, (page) => page ? reduceAlbumPages(initialAlbumPages, { type: 'loaded', items: page.items }) : initialAlbumPages);
   const [moreLoading, setMoreLoading] = useState(false);
-  const [urls, setUrls] = useState<Record<string, string>>({});
+  const [urls, setUrls] = useState<Record<string, string>>(() => ({ ...initialPage?.urls }));
   const [error, setError] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
   const [actionLabel, setActionLabel] = useState('');
@@ -126,13 +133,14 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
   // 일괄 공유: 지금 준비된 묶음 뒤에 남은 사진(10장 단위로 하나씩 준비·공유)
   const shareQueue = useRef<{ items: AlbumItem[]; names: string[] } | null>(null);
   const [shareChunkIndex, setShareChunkIndex] = useState(0);
-  const [platform] = useState<ExportPlatform>(currentExportPlatform);
-  const [fileShare] = useState(hasFileShare);
+  // 서버 렌더·하이드레이션은 데스크톱 기준으로 그리고, 브라우저에서 실제 기기 값으로 바꾼다(첫 렌더 불일치 방지)
+  const platform = useSyncExternalStore<ExportPlatform>(subscribeNothing, currentExportPlatform, serverPlatform);
+  const fileShare = useSyncExternalStore(subscribeNothing, hasFileShare, serverFileShare);
   // 공유 시트를 취소하면 같은 묶음을 다시 공유할 수 있게 두고 안내한다
   const [shareCancelled, setShareCancelled] = useState(false);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
-  // 목록보기 — 소유자 화면에서만, 마지막 선택을 기억한다(이 컴포넌트는 로그인 확인 뒤 브라우저에서만 그려진다)
-  const [view, setView] = useState<AlbumViewMode>(readAlbumViewMode);
+  // 목록보기 — 소유자 화면에서만, 마지막 선택을 쿠키로 기억한다(서버가 첫 화면을 같은 보기로 그린다)
+  const [view, setView] = useState<AlbumViewMode>(initialView);
   const [rawSelected, setSelected] = useState<Set<string>>(() => new Set());
   const [bulkDeleteIds, setBulkDeleteIds] = useState<string[] | null>(null);
   const [bulkDeleteDone, setBulkDeleteDone] = useState(0);
@@ -140,7 +148,9 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
   const [instaItems, setInstaItems] = useState<AlbumItem[] | null>(null);
   const retries = useRef(new Map<string, number>());
   const activeKeys = useRef(new Set<string>());
-  const signedUrls = useRef<Record<string, string>>({});
+  const signedUrls = useRef<Record<string, string>>({ ...initialPage?.urls });
+  // 서버가 첫 페이지를 줬으면 다시 받지 않는다(처음 마운트 때 한 번만 본다)
+  const hasInitialPage = useRef(Boolean(initialPage));
   const pendingKeys = useRef(new Set<string>());
   const deletedIds = useRef(new Set<string>());
   const mounted = useRef(true);
@@ -190,6 +200,15 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
     return () => { mounted.current = false; window.clearTimeout(shareTimer.current); exportController.current?.abort(); };
   }, []);
   useEffect(() => {
+    // 예전 localStorage 보기 선택을 한 번 쿠키로 옮긴다(쿠키가 없던 첫 방문이라 서버는 격자로 그렸다)
+    let legacy: AlbumViewMode | null = null;
+    try { legacy = migrateLegacyAlbumViewMode(window.localStorage, document); } catch { legacy = null; }
+    // localStorage는 하이드레이션 뒤에야 읽을 수 있어 effect에서 한 번 바꾼다(이주는 한 번뿐이라 연쇄 렌더 걱정 없음)
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (legacy && legacy !== initialView) setView(legacy);
+  }, [initialView]);
+  useEffect(() => {
+    if (hasInitialPage.current) return;
     let cancelled = false;
     readAlbumPage(0).then((page) => { if (!cancelled) dispatch({ type: 'loaded', items: page }); })
       .catch((failure) => { if (!cancelled) { setError(describeError(failure, '앨범을 불러오지 못했습니다.')); dispatch({ type: 'load-failed' }); } });

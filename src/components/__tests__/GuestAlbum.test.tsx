@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/supabase/browser', () => ({ createClient: () => { throw new Error('게스트 화면은 Supabase를 직접 쓰지 않는다'); } }));
 import { GuestAlbum } from '@/components/GuestAlbum';
+import { guestElement, guestInitial, SERVER_HTML_DIR } from '@/components/__tests__/server-render-fixtures';
 
 const photo = (n: number) => ({
   id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, updated_at: '2026-11-24T00:00:00Z', taken_on: n === 1 ? '2026-10-01' : null,
@@ -69,5 +71,39 @@ describe('guest album', () => {
     await render();
     expect(container.textContent).toContain('공개된 사진이 없습니다.');
     expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual(['/api/public/album?offset=0']);
+  });
+});
+
+describe('guest album rendered by the server', () => {
+  const signed = (id: string) => `https://storage.test/${id}`;
+
+  it('hydrates the node-rendered HTML without mismatch or refetching, and shows thumbnails that loaded before hydration', async () => {
+    respond([]);
+    act(() => root.unmount());
+    // 서버 HTML은 window가 없는 node 환경(ServerRender.test.tsx)에서 만든 파일 스냅숏
+    container.innerHTML = readFileSync(`${SERVER_HTML_DIR}/guest-grid.html`, 'utf8');
+    // 하이드레이션 전에 이미 받아진 썸네일(React가 load 이벤트를 놓친다)
+    for (const image of container.querySelectorAll<HTMLImageElement>('img.album-image-pending')) {
+      Object.defineProperty(image, 'complete', { value: true });
+      Object.defineProperty(image, 'naturalWidth', { value: 300 });
+    }
+    const errors: unknown[] = [];
+    // 속성 불일치는 recoverable error가 아니라 console.error 경고로만 나온다 — 둘 다 모은다
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
+    await act(async () => { root = hydrateRoot(container, guestElement(), { onRecoverableError: (error) => errors.push(error) }); });
+    for (let i = 0; i < 3; i++) await act(async () => { await Promise.resolve(); });
+    expect(errors).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(container.querySelectorAll('img.album-image')).toHaveLength(2);
+    expect(container.querySelectorAll('img.album-image-pending')).toHaveLength(0);
+  });
+
+  it('requests only the thumbnails the server could not sign', async () => {
+    respond([]);
+    const first = guestInitial.items[0].id;
+    await act(async () => { root.render(<GuestAlbum onSignIn={() => {}} authMessage="" initial={{ items: guestInitial.items, urls: { [first]: signed(first) } }} />); });
+    for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual(['/api/public/image-urls']);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ ids: [guestInitial.items[1].id], kind: 'thumbnail' });
   });
 });

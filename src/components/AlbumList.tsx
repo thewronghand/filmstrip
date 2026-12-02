@@ -6,6 +6,7 @@ import { pixel, proportional, Table, useTableSelection, useTableSelectionState, 
 import { useMemo, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import { albumPhotoLabel, type AlbumItem } from '@/lib/album-gallery';
 import { albumSettingsText, cameraName, filmName, savedOnText, takenOnText } from '@/lib/album-list';
+import { imageLoadHandlers } from '@/lib/image-settle';
 import type { Camera, Film } from '@/lib/models';
 
 interface AlbumListRow extends Record<string, unknown> { id: string; item: AlbumItem }
@@ -41,10 +42,10 @@ function ListThumbnail({ item, url, disabled, onView, onImageError, onImageLoad 
   const nonCors = url ? nonCorsUrls.has(url) : false;
   return <button type="button" className="album-list-thumbnail" tabIndex={-1} aria-hidden="true" disabled={disabled} onClick={onView}>
     {item.placeholder && <img className="album-list-placeholder" src={item.placeholder} alt="" aria-hidden="true" />}
-    {url && <img key={`${url}:${nonCors ? 'display' : 'cors'}`} className="album-list-image" crossOrigin={nonCors ? undefined : 'anonymous'} src={url} alt="" onLoad={(event) => onImageLoad(event.currentTarget)} onError={() => {
+    {url && <img key={`${url}:${nonCors ? 'display' : 'cors'}`} className="album-list-image" crossOrigin={nonCors ? undefined : 'anonymous'} src={url} alt="" {...imageLoadHandlers(onImageLoad, () => {
       if (!nonCors) setNonCorsUrls((current) => new Set(current).add(url));
       else onImageError();
-    }} />}
+    })} />}
   </button>;
 }
 

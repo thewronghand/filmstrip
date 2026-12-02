@@ -1,7 +1,6 @@
 import { downloadBlob } from '@/lib/download';
 import { albumExportAction, canShareFiles, currentExportPlatform, downloadFilesSequentially, isAbortError, type AlbumExportIntent, type ExportPlatform } from '@/lib/export-platform';
 import type { AlbumInputs } from '@/lib/album';
-import { placeholderColumnAvailable } from '@/lib/album-placeholder';
 import { disablePublicColumn, isMissingPublicColumn, publicColumnAvailable, retryWithoutMissingColumns } from '@/lib/album-visibility';
 import { deleteObjectBatches } from '@/lib/storage-objects';
 import { requestDownloadUrls } from '@/lib/storage';
@@ -9,8 +8,9 @@ import { resolveStripDesign, stripDesignKey } from '@/lib/strip-design';
 import { exposureSpecKey, type FrameSlots, type LogoOverride, type SlotOverrides } from '@/lib/slots';
 import { isDefaultTransform, parsePhotoTransform, transformKey, type PhotoTransform } from '@/lib/transform';
 import { createClient } from '@/lib/supabase/browser';
+import { ALBUM_PAGE_SIZE, albumColumns, normalizeAlbumItem, queryAlbumPage } from '@/lib/album-query';
 
-export const ALBUM_PAGE_SIZE = 30;
+export { ALBUM_PAGE_SIZE };
 export interface AlbumItem {
   id: string;
   updated_at: string;
@@ -33,20 +33,8 @@ export interface AlbumItem {
   slot_overrides?: SlotOverrides | null;
 }
 
-const BASE_ALBUM_COLUMNS = 'id,updated_at,taken_on,original_key,rendered_key,thumbnail_key,thumbnail_width,thumbnail_height,original_filename,camera_id,film_id,iso,aperture,shutter,slot_overrides';
-// 0003·0004 미적용 DB에서는 없는 칸을 빼고 읽는다
-function albumColumns(): string {
-  return `${BASE_ALBUM_COLUMNS}${publicColumnAvailable() ? ',is_public' : ''}${placeholderColumnAvailable() ? ',placeholder' : ''}`;
-}
-function normalizeAlbumItem(item: AlbumItem): AlbumItem {
-  return { ...item, placeholder: item.placeholder ?? null, is_public: item.is_public ?? true };
-}
-export async function readAlbumPage(offset: number): Promise<AlbumItem[]> {
-  const client = createClient();
-  const { data, error } = await retryWithoutMissingColumns(() => client.from('photos').select(albumColumns())
-    .order('updated_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + ALBUM_PAGE_SIZE - 1));
-  if (error) throw error;
-  return (data as unknown as AlbumItem[]).map(normalizeAlbumItem);
+export function readAlbumPage(offset: number): Promise<AlbumItem[]> {
+  return queryAlbumPage(createClient(), offset);
 }
 
 export async function readAlbumItem(id: string): Promise<AlbumItem> {

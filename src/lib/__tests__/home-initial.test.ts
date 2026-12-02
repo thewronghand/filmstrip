@@ -1,0 +1,127 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({ getAuthorizedUser: vi.fn(), rpc: vi.fn(), from: vi.fn(), sign: vi.fn() }));
+vi.mock('server-only', () => ({}));
+vi.mock('@/lib/supabase/auth', () => ({ getAuthorizedUser: mocks.getAuthorizedUser }));
+vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ rpc: mocks.rpc, from: mocks.from }) }));
+vi.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: mocks.sign }));
+vi.mock('@/lib/r2.server', () => ({ getR2Client: () => ({}), getR2Bucket: () => 'test-bucket' }));
+
+import { guestAuthMessage } from '@/lib/home-initial';
+import { loadHomeInitial } from '@/lib/home-initial.server';
+import { placeholderColumnAvailable } from '@/lib/album-placeholder';
+import { publicColumnAvailable } from '@/lib/album-visibility';
+
+const user = '11111111-1111-4111-8111-111111111111';
+const publicId = '00000000-0000-4000-8000-000000000001';
+const publicItem = { id: publicId, updated_at: '2026-11-24T00:00:00Z', taken_on: null, thumbnail_width: 10, thumbnail_height: 10, rendered_width: 20, rendered_height: 20, placeholder: null };
+const thumbnailKey = (n: number) => `${user}/thumbnail/22222222-2222-4222-8222-${String(n).padStart(12, '0')}.jpg`;
+const ownerItem = (n: number, key = thumbnailKey(n)) => ({ id: `photo-${n}`, updated_at: '2026-11-24', original_key: 'o', rendered_key: 'r', thumbnail_key: key, thumbnail_width: 10, thumbnail_height: 10, original_filename: null, placeholder: null, is_public: true });
+
+// .select().order().order().range() 체인 — 결과를 그대로 돌려준다
+function photosQuery(...results: { data: unknown; error: unknown }[]) {
+  let call = 0;
+  const range = vi.fn(async () => results[Math.min(call++, results.length - 1)]);
+  const chain = { select: vi.fn((columns: string) => { void columns; return chain; }), order: vi.fn(() => chain), range };
+  mocks.from.mockReturnValue(chain);
+  return { chain, range };
+}
+
+beforeEach(() => {
+  for (const mock of Object.values(mocks)) mock.mockReset();
+  mocks.sign.mockImplementation(async (_client: unknown, command: { input: { Key: string } }) => `https://signed.test/${command.input.Key}`);
+});
+
+describe('first screen initial data (server)', () => {
+  it('gives the guest the first public page with thumbnail urls from the same RPCs as the public routes', async () => {
+    mocks.getAuthorizedUser.mockResolvedValue({ status: 401 });
+    mocks.rpc.mockImplementation(async (name: string) => name === 'public_album_page'
+      ? { data: [{ ...publicItem, thumbnail_key: 'leak' }], error: null }
+      : { data: [{ id: publicId, object_key: thumbnailKey(1) }], error: null });
+    const initial = await loadHomeInitial(null);
+    expect(initial).toEqual({ mode: 'guest', authMessage: '', album: { items: [publicItem], urls: { [publicId]: `https://signed.test/${thumbnailKey(1)}` } } });
+    expect(mocks.rpc).toHaveBeenCalledWith('public_album_page', { p_offset: 0, p_limit: 30 });
+    expect(mocks.rpc).toHaveBeenCalledWith('public_photo_keys', { p_ids: [publicId], p_kind: 'thumbnail' });
+    expect(JSON.stringify(initial)).not.toContain('leak');
+  });
+
+  it('falls back to browser loading when the guest album or signing fails', async () => {
+    mocks.getAuthorizedUser.mockResolvedValue({ status: 401 });
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: 'XX000', message: 'down' } });
+    expect(await loadHomeInitial(null)).toEqual({ mode: 'guest', authMessage: '', album: null });
+    mocks.rpc.mockImplementation(async (name: string) => name === 'public_album_page' ? { data: [publicItem], error: null } : { data: [{ id: publicId, object_key: thumbnailKey(1) }], error: null });
+    mocks.sign.mockRejectedValue(new Error('r2 down'));
+    expect(await loadHomeInitial(null)).toEqual({ mode: 'guest', authMessage: '', album: { items: [publicItem], urls: {} } });
+  });
+
+  it('shows the same auth messages the session check used to', async () => {
+    mocks.rpc.mockResolvedValue({ data: [], error: null });
+    mocks.getAuthorizedUser.mockResolvedValue({ status: 403 });
+    expect(await loadHomeInitial(null)).toMatchObject({ mode: 'guest', authMessage: '허용되지 않은 계정입니다.' });
+    mocks.getAuthorizedUser.mockRejectedValue(new Error('auth down'));
+    expect(await loadHomeInitial(null)).toMatchObject({ mode: 'guest', authMessage: '로그인 상태를 확인할 수 없습니다.' });
+    expect(guestAuthMessage(401, 'login')).toBe('로그인하지 못했습니다. 다시 시도해 주세요.');
+    expect(guestAuthMessage(401, 'forbidden')).toBe('허용되지 않은 계정입니다.');
+    expect(guestAuthMessage(401, null)).toBe('');
+  });
+
+  it('gives the owner the first page (RLS client) and signs only the owner keys', async () => {
+    mocks.getAuthorizedUser.mockResolvedValue({ status: 200, user: { id: user } });
+    const foreign = ownerItem(2, '33333333-3333-4333-8333-333333333333/thumbnail/x.jpg');
+    const { chain, range } = photosQuery({ data: [ownerItem(1), foreign], error: null });
+    const initial = await loadHomeInitial(null);
+    expect(mocks.from).toHaveBeenCalledWith('photos');
+    expect(chain.order).toHaveBeenCalledWith('updated_at', { ascending: false });
+    expect(range).toHaveBeenCalledWith(0, 29);
+    expect(initial).toEqual({ mode: 'owner', album: { items: [ownerItem(1), foreign], urls: { [thumbnailKey(1)]: `https://signed.test/${thumbnailKey(1)}` } } });
+    expect(mocks.sign).toHaveBeenCalledTimes(1);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it('falls back to browser loading when the owner query fails', async () => {
+    mocks.getAuthorizedUser.mockResolvedValue({ status: 200, user: { id: user } });
+    photosQuery({ data: null, error: { code: 'XX000', message: 'down' } });
+    expect(await loadHomeInitial(null)).toEqual({ mode: 'owner', album: null });
+    expect(mocks.sign).not.toHaveBeenCalled();
+  });
+
+  it('handles missing optional columns per request without touching the process-wide flags', async () => {
+    mocks.getAuthorizedUser.mockResolvedValue({ status: 200, user: { id: user } });
+    const { chain } = photosQuery(
+      { data: null, error: { code: '42703', message: 'column photos.placeholder does not exist' } },
+      { data: null, error: { code: '42703', message: 'column photos.is_public does not exist' } },
+      { data: [ownerItem(1)], error: null },
+    );
+    const initial = await loadHomeInitial(null);
+    expect(initial).toMatchObject({ mode: 'owner', album: { items: [ownerItem(1)] } });
+    const columns = chain.select.mock.calls.map(([value]) => String(value));
+    expect(columns[0]).toMatch(/is_public,placeholder$/);
+    expect(columns[1]).toMatch(/,is_public$/);
+    expect(columns[2]).not.toMatch(/is_public|placeholder/);
+    // 서버에서는 전역 플래그를 끄지 않는다 — 다음 요청은 다시 모든 칸으로 시도
+    expect(placeholderColumnAvailable()).toBe(true);
+    expect(publicColumnAvailable()).toBe(true);
+    photosQuery({ data: [ownerItem(1)], error: null });
+    await loadHomeInitial(null);
+    expect(String(mocks.from.mock.results.at(-1)?.value.select.mock.calls[0][0])).toMatch(/is_public,placeholder$/);
+  });
+
+  it('gives up on the album after the time limit so the first HTML is not held hostage', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.getAuthorizedUser.mockResolvedValue({ status: 401 });
+      mocks.rpc.mockImplementation(() => new Promise(() => {}));
+      const guest = loadHomeInitial(null, 1500);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(await guest).toEqual({ mode: 'guest', authMessage: '', album: null });
+
+      mocks.getAuthorizedUser.mockResolvedValue({ status: 200, user: { id: user } });
+      photosQuery({ data: [ownerItem(1)], error: null });
+      mocks.sign.mockImplementation(() => new Promise(() => {}));
+      const owner = loadHomeInitial(null, 1500);
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(await owner).toEqual({ mode: 'owner', album: null });
+    } finally { vi.useRealTimers(); }
+  });
+});
+
