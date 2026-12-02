@@ -4,6 +4,14 @@
 
 배포 주소: https://filmstrip-beryl.vercel.app
 
+![캡션 띠를 붙인 완성본 예시](docs/images/sample-photo.jpg)
+
+캡션 띠를 붙인 완성본 예시 — Minolta Capios 140, Kodak Ultramax
+
+![게스트 앨범 화면](docs/images/main-screen.jpg)
+
+메인 화면(게스트 앨범 격자)
+
 - 게스트(비로그인)는 공개로 설정된 사진의 앨범을 열람만 할 수 있습니다.
 - 편집·저장·프리셋 관리 같은 관리 기능은 허용된 Google 계정으로 로그인해야 쓸 수 있습니다.
 
