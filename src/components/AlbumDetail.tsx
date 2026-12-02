@@ -26,11 +26,13 @@ interface Props {
   /** Android는 '저장'(save)·'공유'(share)를 나누고, 그 밖에는 '내보내기' 하나(share — 데스크톱은 다운로드) */
   onExport: (intent: AlbumExportIntent) => void;
   onDelete: () => void;
+  /** 인스타용 여백 내보내기 편집기를 연다 */
+  onInsta: () => void;
   /** 공개 여부를 즉시 저장한다. 실패하면 거부된 Promise를 돌려준다. */
   onPublicChange: (isPublic: boolean) => Promise<void>;
 }
 
-export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, platform, fileShare, onClose, onEdit, onExport, onDelete, onPublicChange }: Props) {
+export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, platform, fileShare, onClose, onEdit, onExport, onDelete, onInsta, onPublicChange }: Props) {
   const [renderedUrl, setRenderedUrl] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [loadedThumbnail, setLoadedThumbnail] = useState('');
@@ -79,6 +81,7 @@ export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, pla
       <ActionButton label="편집" variant="primary" isDisabled={disabled} onClick={onEdit} />
       {exportButtons ? exportButtons.map((intent) => <ActionButton key={intent} label={intent === 'save' ? '저장' : '공유'} isDisabled={disabled} onClick={() => onExport(intent)} />)
         : <ActionButton label="내보내기" isDisabled={disabled} onClick={() => onExport('share')} />}
+      <ActionButton label="인스타용" isDisabled={disabled} onClick={onInsta} />
       <ActionButton label="삭제" isDisabled={disabled} onClick={onDelete} />
     </div>
   </Dialog>;

@@ -80,7 +80,10 @@ export function thumbnailDimensions(width: number, height: number): { width: num
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
-function canvasJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+/** 앨범 완성본 JPEG 품질(인스타용 여백 내보내기도 같은 값을 쓴다) */
+export const ALBUM_JPEG_QUALITY = 0.92;
+
+export function canvasJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
   return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('이미지를 만들지 못했습니다.')), 'image/jpeg', quality));
 }
 
@@ -95,7 +98,7 @@ export async function renderAlbumImages(image: HTMLImageElement, slots: FrameSlo
     const context = canvas.getContext('2d');
     if (!context) throw new Error('이미지를 만들지 못했습니다.');
     drawFrame(context, image, slots, logos, 1, true, transform);
-    const rendered = await canvasJpeg(canvas, 0.92);
+    const rendered = await canvasJpeg(canvas, ALBUM_JPEG_QUALITY);
     const thumbnail = thumbnailDimensions(layout.width, layout.height);
     thumbnailCanvas.width = thumbnail.width; thumbnailCanvas.height = thumbnail.height;
     const thumbnailContext = thumbnailCanvas.getContext('2d');

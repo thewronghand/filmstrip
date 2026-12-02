@@ -198,7 +198,7 @@ export function renderedFilename(item: Pick<AlbumItem, 'id' | 'original_filename
 export interface PreparedShare { kind: 'share'; photoIds: string[]; files: File[] }
 export type AlbumExportPreparation = PreparedShare | { kind: 'downloaded' };
 
-async function fetchAlbumFile(item: AlbumItem, filename: string, signal?: AbortSignal): Promise<File> {
+export async function fetchAlbumFile(item: AlbumItem, filename: string, signal?: AbortSignal): Promise<File> {
   const { urls } = await requestDownloadUrls([item.rendered_key], filename);
   if (signal?.aborted) throw new DOMException('취소되었습니다.', 'AbortError');
   const url = urls.find((entry) => entry.key === item.rendered_key)?.url;

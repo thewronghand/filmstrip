@@ -171,7 +171,8 @@ export class StreamingZip {
   dispose() { this.stopWorker(); this.chunks = []; this.entries = []; this.zip = null; this.payload = null; }
 }
 
-export async function createFileOutput(photoCount: number, isActive: () => boolean = () => true, platform: ExportPlatform = currentExportPlatform()): Promise<{
+/** zipName: 데스크톱 여러 장 ZIP 이름(없으면 기존 `filmstrip-날짜.zip`, 끝날 때 시각 기준) */
+export async function createFileOutput(photoCount: number, isActive: () => boolean = () => true, platform: ExportPlatform = currentExportPlatform(), zipName?: string): Promise<{
   add: (name: string, blob: Blob) => Promise<void>;
   finish: (onCompress?: () => void) => Promise<void>;
   dispose: () => void;
@@ -191,7 +192,7 @@ export async function createFileOutput(photoCount: number, isActive: () => boole
       if (zip && added && isActive()) {
         onCompress?.();
         const archive = await zip.finish();
-        if (isActive()) downloadBlob(archive, zipFilename());
+        if (isActive()) downloadBlob(archive, zipName ?? zipFilename());
       }
     },
     dispose() { zip?.dispose(); },

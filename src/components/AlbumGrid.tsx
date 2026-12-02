@@ -14,6 +14,7 @@ import { ActionButton } from '@/components/ActionButton';
 import { AlbumDetail } from '@/components/AlbumDetail';
 import { AlbumList } from '@/components/AlbumList';
 import { CollageGrid } from '@/components/CollageGrid';
+import { InstaExportDialog } from '@/components/InstaExportDialog';
 import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, prepareAlbumShareBatch, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type AlbumPages, type AlbumPagesAction, type PreparedShare, updateAlbumPhotoPublic } from '@/lib/album-gallery';
 import { bulkDeleteFailureMessage, bulkDownloadNames, deleteSequentially, pruneSelection, readAlbumViewMode, writeAlbumViewMode, type AlbumViewMode } from '@/lib/album-list';
 import { backfillAlbumPlaceholder } from '@/lib/album-placeholder';
@@ -135,6 +136,8 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
   const [rawSelected, setSelected] = useState<Set<string>>(() => new Set());
   const [bulkDeleteIds, setBulkDeleteIds] = useState<string[] | null>(null);
   const [bulkDeleteDone, setBulkDeleteDone] = useState(0);
+  // 인스타용 여백 내보내기 대상(상세 1장 또는 목록 선택)
+  const [instaItems, setInstaItems] = useState<AlbumItem[] | null>(null);
   const retries = useRef(new Map<string, number>());
   const activeKeys = useRef(new Set<string>());
   const signedUrls = useRef<Record<string, string>>({});
@@ -443,6 +446,7 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
         {bulkExportActions(platform, fileShare).map((action) => action === 'download'
           ? <ActionButton key={action} label={`다운로드 ${selectedCount}장`} variant="ghost" isDisabled={listDisabled} onClick={() => { void downloadSelected(); }} />
           : <ActionButton key={action} label={`공유 ${selectedCount}장`} variant="ghost" isDisabled={listDisabled} onClick={() => { void shareSelected(); }} />)}
+        <ActionButton label={`인스타용 ${selectedCount}장`} variant="ghost" isDisabled={listDisabled} onClick={() => setInstaItems([...selectedItems])} />
         <ActionButton label={`삭제 ${selectedCount}장`} variant="ghost" isDisabled={listDisabled} onClick={() => { setBulkDeleteDone(0); setBulkDeleteIds(selectedItems.map((item) => item.id)); }} />
       </>} /></div>}
     {view === 'grid'
@@ -454,7 +458,8 @@ export function AlbumGrid({ disabled, createDisabled, changes, onChangeHandled, 
     {view === 'grid' && moreLoading && <div className="album-more-skeleton"><CollageGrid pages={morePlaceholders} renderPhoto={renderPlaceholder} /></div>}
     {album.hasMore && <div className="album-more"><ActionButton label={moreLoading ? '불러오는 중...' : '더 보기'} isDisabled={moreLoading || disabled || Boolean(changes.length) || actionBusy || sharing} onClick={() => { void more(); }} /></div>}
     {!detail && transfer && <div className="album-transfer-progress">{transfer}</div>}
-    {detail && <AlbumDetail key={`${detail.id}:${detail.rendered_key}`} item={detail} thumbnailUrl={urls[detail.thumbnail_key]} disabled={actionsDisabled} error={error} transfer={transfer} onClose={() => setDetailId(null)} onEdit={() => editItem(detail)} platform={platform} fileShare={fileShare} onExport={(intent) => { void prepareExport(detail, intent); }} onDelete={() => setDeleteTarget(detail)} onPublicChange={(value) => changePublic(detail.id, value)} />}
+    {detail && <AlbumDetail key={`${detail.id}:${detail.rendered_key}`} item={detail} thumbnailUrl={urls[detail.thumbnail_key]} disabled={actionsDisabled} error={error} transfer={transfer} onClose={() => setDetailId(null)} onEdit={() => editItem(detail)} platform={platform} fileShare={fileShare} onExport={(intent) => { void prepareExport(detail, intent); }} onDelete={() => setDeleteTarget(detail)} onInsta={() => setInstaItems([detail])} onPublicChange={(value) => changePublic(detail.id, value)} />}
+    {instaItems && instaItems.length > 0 && <InstaExportDialog items={instaItems} names={bulkDownloadNames(instaItems)} platform={platform} fileShare={fileShare} onClose={() => setInstaItems(null)} />}
     <AlertDialog isOpen={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !actionBusy) setDeleteTarget(null); }} title="사진 삭제" description="앨범 사진과 원본, 완성본을 삭제할까요?" actionLabel="삭제" cancelLabel="취소" isActionLoading={actionBusy} onAction={() => { void remove(); }} />
     <AlertDialog isOpen={Boolean(bulkDeleteIds)} onOpenChange={(open) => { if (!open && !actionBusy) setBulkDeleteIds(null); }} title="사진 삭제"
       description={actionBusy ? `삭제 중 (${bulkDeleteDone}/${bulkDeleteIds?.length ?? 0})` : `${bulkDeleteIds?.length ?? 0}장을 삭제할까요? 되돌릴 수 없습니다.`}
