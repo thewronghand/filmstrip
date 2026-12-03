@@ -61,7 +61,7 @@ Supabase 프로젝트에서 Google 로그인 공급자를 켜야 하고, R2 버�
 
 ### 데이터베이스 마이그레이션
 
-`supabase/migrations/`의 SQL 파일을 번호 순서대로(0001 → 0006) 적용합니다. Supabase CLI(devDependency)로 프로젝트를 link했다면 `pnpm exec supabase db push --dry-run`으로 적용될 내용을 확인한 뒤 `pnpm exec supabase db push`로 적용합니다. CLI 없이 Supabase SQL Editor에 파일을 순서대로 붙여 넣어 실행해도 됩니다. 일부 파일은 트리거 함수를 다시 정의하므로, 앞 번호 파일을 다시 실행했다면 각 파일 머리말의 안내대로 뒤 번호 파일도 다시 실행합니다.
+`supabase/migrations/`의 SQL 파일을 번호 순서대로(0001 → 0007) 적용합니다. Supabase CLI(devDependency)로 프로젝트를 link했다면 `pnpm exec supabase db push --dry-run`으로 적용될 내용을 확인한 뒤 `pnpm exec supabase db push`로 적용합니다. CLI 없이 Supabase SQL Editor에 파일을 순서대로 붙여 넣어 실행해도 됩니다. 일부 파일은 트리거 함수를 다시 정의하므로, 앞 번호 파일을 다시 실행했다면 각 파일 머리말의 안내대로 뒤 번호 파일도 다시 실행합니다.
 
 게스트 앨범에 보일 소유자는 `0004_public_album.sql` 안의 주석에 있는 `album_owner` 등록 SQL을 본인 이메일로 바꿔 한 번 실행해 지정합니다.
 

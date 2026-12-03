@@ -2,19 +2,19 @@
 
 import { Banner } from '@astryxdesign/core/Banner';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Switch } from '@astryxdesign/core/Switch';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ActionButton } from '@/components/ActionButton';
+import { FittedPhotoGlow } from '@/components/PhotoGlow';
 import { albumPhotoLabel, type AlbumItem } from '@/lib/album-gallery';
 import { publicColumnAvailable } from '@/lib/album-visibility';
 import { describeError } from '@/lib/errors';
 import { singleExportButtons, type AlbumExportIntent, type ExportPlatform } from '@/lib/export-platform';
+import { afterDecode, imageLoadHandlers } from '@/lib/image-settle';
 import { requestDisplayUrl } from '@/lib/storage';
 
 interface Props {
   item: AlbumItem;
-  thumbnailUrl?: string;
   disabled: boolean;
   error: string;
   transfer: ReactNode;
@@ -32,11 +32,12 @@ interface Props {
   onPublicChange: (isPublic: boolean) => Promise<void>;
 }
 
-export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, platform, fileShare, onClose, onEdit, onExport, onDelete, onInsta, onPublicChange }: Props) {
+export function AlbumDetail({ item, disabled, error, transfer, platform, fileShare, onClose, onEdit, onExport, onDelete, onInsta, onPublicChange }: Props) {
   const [renderedUrl, setRenderedUrl] = useState('');
-  const [loaded, setLoaded] = useState(false);
-  const [loadedThumbnail, setLoadedThumbnail] = useState('');
-  const [showThumbnail, setShowThumbnail] = useState(true);
+  // 완성본 걷힘: 대기(효과) → 걷히는 중 → 효과 제거. cached면 효과 없이 바로
+  const [loaded, setLoaded] = useState<false | 'fade' | 'cached'>(false);
+  const [glowGone, setGlowGone] = useState(false);
+  const glowFaded = useCallback(() => setGlowGone(true), []);
   const [imageError, setImageError] = useState('');
   // 바꾸는 중에는 낙관적으로 보여 주고, 실패하면 원래 값으로 되돌린다
   const [pendingPublic, setPendingPublic] = useState<boolean | null>(null);
@@ -61,19 +62,12 @@ export function AlbumDetail({ item, thumbnailUrl, disabled, error, transfer, pla
     finally { setPendingPublic(null); }
   }
 
-  useEffect(() => {
-    if (!loaded) return;
-    const timer = window.setTimeout(() => setShowThumbnail(false), 1000);
-    return () => window.clearTimeout(timer);
-  }, [loaded]);
-
   return <Dialog className="album-detail" isOpen onOpenChange={(open) => { if (!open) onClose(); }} width="min(1200px, 100dvw)" maxHeight="96dvh" style={{ width: 'min(1200px, var(--album-detail-width))', maxWidth: '100dvw', height: '92dvh' }} purpose="info">
     <DialogHeader title={label} onOpenChange={(open) => { if (!open) onClose(); }} />
     {(error || publicError || imageError) && <div role="status" aria-live="polite"><Banner status="error" title={error || publicError || imageError} container="section" /></div>}
     <div className="album-detail-image">
-      {!loaded && (!thumbnailUrl || loadedThumbnail !== thumbnailUrl) && <div className="album-detail-skeleton"><Skeleton width="100%" height="100%" /></div>}
-      {thumbnailUrl && showThumbnail && <img src={thumbnailUrl} className={`album-detail-thumbnail${loadedThumbnail === thumbnailUrl ? '' : ' album-detail-pending'}`} alt="" aria-hidden="true" onLoad={() => setLoadedThumbnail(thumbnailUrl)} />}
-      {renderedUrl && <img src={renderedUrl} className={`album-detail-rendered${loaded ? '' : ' album-detail-pending'}`} alt={loaded ? `앨범 사진: ${label}` : ''} aria-hidden={loaded ? undefined : true} onLoad={() => { setLoaded(true); if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) setShowThumbnail(false); }} onTransitionEnd={(event) => { if (loaded && event.target === event.currentTarget && event.propertyName === 'opacity') setShowThumbnail(false); }} onError={() => setImageError('완성본을 불러오지 못했습니다.')} />}
+      {loaded !== 'cached' && !glowGone && <FittedPhotoGlow id={item.id} glow={item.glow} placeholder={item.placeholder} width={item.thumbnail_width} height={item.thumbnail_height} fading={loaded === 'fade'} onFaded={glowFaded} failed={Boolean(imageError)} />}
+      {renderedUrl && <img src={renderedUrl} className={`album-detail-rendered${loaded ? '' : ' album-detail-pending'}${loaded === 'cached' ? ' album-detail-instant' : ''}`} alt={loaded ? `앨범 사진: ${label}` : ''} aria-hidden={loaded ? undefined : true} {...imageLoadHandlers((image, cached) => { if (cached) setLoaded('cached'); else afterDecode(image, () => setLoaded('fade')); }, () => setImageError('완성본을 불러오지 못했습니다.'))} />}
     </div>
     {transfer}
     <div className="album-detail-actions">

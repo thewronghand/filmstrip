@@ -1,3 +1,4 @@
+import { parseGlow } from '@/lib/glow';
 import { PUBLIC_ALBUM_PAGE_SIZE, type PublicAlbumItem, type PublicImageKind } from '@/lib/public-album';
 
 // 게스트 화면은 이 두 공개 라우트만 쓴다(Supabase 직접 조회·소유자 스토리지 라우트 금지).
@@ -6,8 +7,9 @@ export { PUBLIC_ALBUM_PAGE_SIZE };
 export async function fetchPublicAlbumPage(offset: number): Promise<PublicAlbumItem[]> {
   const response = await fetch(`/api/public/album?offset=${offset}`, { cache: 'no-store' });
   if (!response.ok) throw new Error('앨범을 불러오지 못했습니다.');
-  const { items } = await response.json() as { items: PublicAlbumItem[] };
-  return items;
+  const { items } = await response.json() as { items: (Omit<PublicAlbumItem, 'glow'> & { glow?: unknown })[] };
+  // 응답의 glow도 검사한 값만 쓴다
+  return items.map((item) => ({ ...item, glow: parseGlow(item.glow) }));
 }
 
 export async function requestPublicImageUrls(ids: string[], kind: PublicImageKind): Promise<Map<string, string>> {

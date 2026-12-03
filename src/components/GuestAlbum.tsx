@@ -3,16 +3,16 @@
 import { Banner } from '@astryxdesign/core/Banner';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Heading } from '@astryxdesign/core/Heading';
-import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActionButton } from '@/components/ActionButton';
 import { CollageGrid } from '@/components/CollageGrid';
 import { Header } from '@/components/Header';
+import { FittedPhotoGlow, PhotoGlow } from '@/components/PhotoGlow';
 import { describeError } from '@/lib/errors';
 import type { GuestInitialAlbum } from '@/lib/home-initial';
-import { imageLoadHandlers } from '@/lib/image-settle';
+import { afterDecode, imageLoadHandlers } from '@/lib/image-settle';
 import { albumPageLayoutPhotos } from '@/lib/layouts/collage';
 import { publicPhotoLabel, PUBLIC_ALBUM_PAGE_SIZE, type PublicAlbumItem } from '@/lib/public-album';
 import { fetchPublicAlbumPage, requestPublicImageUrls } from '@/lib/public-album-client';
@@ -29,20 +29,35 @@ function GuestPage({ items, renderPhoto }: { items: PublicAlbumItem[]; renderPho
 }
 
 // 갱신된 서명 URL은 새 이미지가 로드될 때까지 기존 이미지를 유지한 채 뒤에서 받는다(img는 사진 id 기준으로 유지)
-function GuestTile({ item, url, onView, onImageError, onImageLoad }: { item: PublicAlbumItem; url?: string; onView: () => void; onImageError: () => void; onImageLoad: () => void }) {
+function GuestTile({ item, url, failed = false, onView, onImageError, onImageLoad }: { item: PublicAlbumItem; url?: string; failed?: boolean; onView: () => void; onImageError: () => void; onImageLoad: () => void }) {
   const [visibleUrl, setVisibleUrl] = useState('');
+  // 처음부터 이미 받아져 있던(하이드레이션 전·캐시) 썸네일과 서명 URL 갱신으로 바뀐 썸네일은 걷힘 없이 바로
+  const [instant, setInstant] = useState(false);
+  // 로딩 효과: 보이는 중 → 걷히는 중 → 제거
+  const [glowPhase, setGlowPhase] = useState<'on' | 'fading' | 'off'>('on');
+  const glowFaded = useCallback(() => setGlowPhase('off'), []);
   const pendingUrl = url && url !== visibleUrl ? url : '';
+  function reveal(image: HTMLImageElement, cached: boolean) {
+    onImageLoad();
+    if (visibleUrl || cached) { setInstant(true); if (!visibleUrl) setGlowPhase('off'); setVisibleUrl(pendingUrl); return; }
+    const source = pendingUrl;
+    afterDecode(image, () => { setVisibleUrl((current) => current || source); setGlowPhase((phase) => phase === 'on' ? 'fading' : phase); });
+  }
   return <>
-    {item.placeholder && <img className="album-placeholder" src={item.placeholder} alt="" aria-hidden="true" />}
-    {visibleUrl && <img key={`${item.id}:visible`} className="album-image" src={visibleUrl} alt="" width={item.thumbnail_width} height={item.thumbnail_height} />}
-    {pendingUrl && <img key={`${item.id}:pending`} className={`album-image album-image-pending${visibleUrl ? ' album-image-no-transition' : ''}`} src={pendingUrl} alt="" width={item.thumbnail_width} height={item.thumbnail_height} {...imageLoadHandlers(() => { setVisibleUrl(pendingUrl); onImageLoad(); }, onImageError)} />}
+    {glowPhase !== 'off' && <PhotoGlow id={item.id} glow={item.glow} placeholder={item.placeholder} width={item.thumbnail_width} height={item.thumbnail_height} fading={glowPhase === 'fading'} onFaded={glowFaded} failed={failed} />}
+    {/* img는 주소마다 유지한다 — 받아진 img가 같은 요소 그대로 pending → 보임으로 바뀌어야 걷힘 전환이 걸린다 */}
+    {visibleUrl && <img key={visibleUrl} className={`album-image${instant ? ' album-image-no-transition' : ''}`} src={visibleUrl} alt="" width={item.thumbnail_width} height={item.thumbnail_height} />}
+    {pendingUrl && <img key={pendingUrl} className={`album-image album-image-pending${visibleUrl ? ' album-image-no-transition' : ''}`} src={pendingUrl} alt="" width={item.thumbnail_width} height={item.thumbnail_height} {...imageLoadHandlers((image, cached) => reveal(image, cached), onImageError)} />}
     <button type="button" className="album-view" aria-label={`앨범 사진 보기: ${publicPhotoLabel(item)}`} onClick={onView} />
   </>;
 }
 
-function GuestDetail({ item, thumbnailUrl, onClose }: { item: PublicAlbumItem; thumbnailUrl?: string; onClose: () => void }) {
+function GuestDetail({ item, onClose }: { item: PublicAlbumItem; onClose: () => void }) {
   const [renderedUrl, setRenderedUrl] = useState('');
-  const [loaded, setLoaded] = useState(false);
+  // 완성본 걷힘: 대기(효과) → 걷히는 중 → 효과 제거. cached면 효과 없이 바로
+  const [loaded, setLoaded] = useState<false | 'fade' | 'cached'>(false);
+  const [glowGone, setGlowGone] = useState(false);
+  const glowFaded = useCallback(() => setGlowGone(true), []);
   const [error, setError] = useState('');
   const label = publicPhotoLabel(item);
   useEffect(() => {
@@ -58,9 +73,8 @@ function GuestDetail({ item, thumbnailUrl, onClose }: { item: PublicAlbumItem; t
     <DialogHeader title={label} onOpenChange={(open) => { if (!open) onClose(); }} />
     {error && <div role="status" aria-live="polite"><Banner status="error" title={error} container="section" /></div>}
     <div className="album-detail-image">
-      {!loaded && !thumbnailUrl && <div className="album-detail-skeleton"><Skeleton width="100%" height="100%" /></div>}
-      {thumbnailUrl && !loaded && <img src={thumbnailUrl} className="album-detail-thumbnail" alt="" aria-hidden="true" />}
-      {renderedUrl && <img src={renderedUrl} className={`album-detail-rendered${loaded ? '' : ' album-detail-pending'}`} alt={loaded ? `앨범 사진: ${label}` : ''} aria-hidden={loaded ? undefined : true} onLoad={() => setLoaded(true)} onError={() => setError('완성본을 불러오지 못했습니다.')} />}
+      {loaded !== 'cached' && !glowGone && <FittedPhotoGlow id={item.id} glow={item.glow} placeholder={item.placeholder} width={item.thumbnail_width} height={item.thumbnail_height} fading={loaded === 'fade'} onFaded={glowFaded} failed={Boolean(error)} />}
+      {renderedUrl && <img src={renderedUrl} className={`album-detail-rendered${loaded ? '' : ' album-detail-pending'}${loaded === 'cached' ? ' album-detail-instant' : ''}`} alt={loaded ? `앨범 사진: ${label}` : ''} aria-hidden={loaded ? undefined : true} {...imageLoadHandlers((image, cached) => { if (cached) setLoaded('cached'); else afterDecode(image, () => setLoaded('fade')); }, () => setError('완성본을 불러오지 못했습니다.'))} />}
     </div>
   </Dialog>;
 }
@@ -76,6 +90,8 @@ export function GuestAlbum({ onSignIn, authMessage, initial = null }: Props) {
   const [detailId, setDetailId] = useState<string | null>(null);
   const mounted = useRef(true);
   const retries = useRef(new Map<string, number>());
+  // 재시도를 다 쓰고도 못 받은 썸네일 — 그 칸의 로딩 효과는 움직임을 멈춘다
+  const [failedIds, setFailedIds] = useState<ReadonlySet<string>>(() => new Set());
   const items = useMemo(() => pages.flat(), [pages]);
   const byId = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const urlsRef = useRef<Record<string, string>>({ ...initial?.urls });
@@ -110,7 +126,7 @@ export function GuestAlbum({ onSignIn, authMessage, initial = null }: Props) {
 
   function retryImage(id: string) {
     const count = retries.current.get(id) ?? 0;
-    if (count >= 2) { setError('앨범 이미지를 불러오지 못했습니다.'); return; }
+    if (count >= 2) { setError('앨범 이미지를 불러오지 못했습니다.'); setFailedIds((current) => current.has(id) ? current : new Set(current).add(id)); return; }
     retries.current.set(id, count + 1);
     delete urlsRef.current[id];
     void requestThumbnails([id]);
@@ -131,7 +147,7 @@ export function GuestAlbum({ onSignIn, authMessage, initial = null }: Props) {
   function renderPhoto(id: string) {
     const item = byId.get(id);
     if (!item) return null;
-    return <GuestTile key={id} item={item} url={urls[id]} onView={() => { setError(''); setDetailId(id); }} onImageError={() => retryImage(id)} onImageLoad={() => retries.current.delete(id)} />;
+    return <GuestTile key={id} item={item} url={urls[id]} failed={failedIds.has(id)} onView={() => { setError(''); setDetailId(id); }} onImageError={() => retryImage(id)} onImageLoad={() => { retries.current.delete(id); setFailedIds((current) => current.has(id) ? new Set([...current].filter((value) => value !== id)) : current); }} />;
   }
   const detail = detailId ? byId.get(detailId) : undefined;
   return <VStack className="app-shell">
@@ -146,6 +162,6 @@ export function GuestAlbum({ onSignIn, authMessage, initial = null }: Props) {
         {hasMore && <div className="album-more"><ActionButton label={moreLoading ? '불러오는 중...' : '더 보기'} isDisabled={moreLoading} onClick={() => { void more(); }} /></div>}
       </section>
     </VStack>
-    {detail && <GuestDetail key={detail.id} item={detail} thumbnailUrl={urls[detail.id]} onClose={() => setDetailId(null)} />}
+    {detail && <GuestDetail key={detail.id} item={detail} onClose={() => setDetailId(null)} />}
   </VStack>;
 }

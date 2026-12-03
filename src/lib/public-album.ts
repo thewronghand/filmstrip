@@ -1,4 +1,6 @@
 // 게스트 공개 앨범의 서버·브라우저 공용 타입과 입력 검증(순수 함수)
+import type { Glow } from '@/lib/glow';
+
 export const PUBLIC_ALBUM_PAGE_SIZE = 30;
 export const MAX_PUBLIC_IDS = 100;
 export type PublicImageKind = 'thumbnail' | 'rendered';
@@ -12,6 +14,8 @@ export interface PublicAlbumItem {
   rendered_width: number;
   rendered_height: number;
   placeholder: string | null;
+  /** 로딩 효과 색 번짐(0007 전 DB·백필 전 사진은 없음) */
+  glow?: Glow | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

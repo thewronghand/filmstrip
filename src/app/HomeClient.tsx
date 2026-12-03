@@ -81,10 +81,9 @@ interface PreviewProps {
   onReset: (slot: TextSlot | LogoKey) => void;
   onError: (message: string) => void;
   placeholder?: AlbumPlaceholder | null;
-  onPlaceholderLoaded: (url: string) => void;
   onLayoutReady?: () => void;
 }
-function FramePreview({ image, transform, canvasRef, slots, logos, overrides, hasCameraLogo, hasFilmLogo, onText, onLogo, onReset, onError, placeholder, onPlaceholderLoaded, onLayoutReady }: PreviewProps) {
+function FramePreview({ image, transform, canvasRef, slots, logos, overrides, hasCameraLogo, hasFilmLogo, onText, onLogo, onReset, onError, placeholder, onLayoutReady }: PreviewProps) {
   const [layout, setLayout] = useState<FrameLayout | null>(null);
   const entryStyle = useEntryAnimation('fadeIn');
   // 변환이 바뀌면 부모가 key로 다시 마운트한다(이전 방향 layout이 한 프레임도 남지 않게). 의존성은 값으로.
@@ -111,7 +110,7 @@ function FramePreview({ image, transform, canvasRef, slots, logos, overrides, ha
   const size = transformedSize(image.naturalWidth, image.naturalHeight, transform);
   const dimensions = calculateLayout(size.width, size.height);
   return <VStack className="frame-preview" xstyle={layout ? entryStyle ?? undefined : undefined} style={{ width: `min(100%, calc(var(--preview-max-height, 700px) * ${dimensions.width / dimensions.height}))`, visibility: layout || placeholder ? 'visible' : 'hidden' }}>
-    {!layout && placeholder && <AlbumLoadingPreview placeholder={placeholder} onLoaded={onPlaceholderLoaded} />}
+    {!layout && placeholder && <AlbumLoadingPreview placeholder={placeholder} />}
     <canvas className="frame-canvas" ref={canvasRef} role="img" aria-label="사진과 캡션 띠 미리보기" style={{ display: layout ? 'block' : 'none' }} />
     {layout && <StripEditor layout={layout} slots={slots} overrides={overrides} hasCameraLogo={hasCameraLogo} hasFilmLogo={hasFilmLogo} onText={onText} onLogo={onLogo} onReset={onReset} />}
   </VStack>;
@@ -150,11 +149,8 @@ function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => voi
   const [albumBusy, setAlbumBusy] = useState(false);
   const [albumOpening, setAlbumOpening] = useState(false);
   const [albumPlaceholder, setAlbumPlaceholder] = useState<AlbumPlaceholder | null>(null);
-  // 원본 미리보기가 처음 그려지면 흐린 썸네일 자리 표시는 더 쓰지 않는다(다시 열 때 옛 썸네일이 보이지 않게)
+  // 원본 미리보기가 처음 그려지면 대기 화면(로딩 효과)은 더 쓰지 않는다(다시 열 때 옛 대기 화면이 보이지 않게)
   const clearAlbumPlaceholder = useCallback(() => setAlbumPlaceholder(null), []);
-  const markAlbumPlaceholderLoaded = useCallback((url: string) => {
-    setAlbumPlaceholder((current) => current?.url === url && !current.loaded ? { ...current, loaded: true } : current);
-  }, []);
   const [albumChanges, setAlbumChanges] = useState<AlbumGridChange[]>([]);
   const [pendingOpenId, setPendingOpenId] = useState<string | null>(null);
   const [pendingClose, setPendingClose] = useState(false);
@@ -310,10 +306,10 @@ function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => voi
     if (hasUnsavedEdits(currentSnapshot, savedSnapshot.current)) { setPendingClose(true); return; }
     closeEditor();
   }
-  async function openAlbumPhoto(item: AlbumItem, thumbnailUrl?: string) {
+  async function openAlbumPhoto(item: AlbumItem) {
     const sequence = ++photoSequence.current;
     const wasOpen = editorOpen;
-    setAlbumPlaceholder({ url: thumbnailUrl, width: item.thumbnail_width, height: item.thumbnail_height });
+    setAlbumPlaceholder({ id: item.id, width: item.thumbnail_width, height: item.thumbnail_height, glow: item.glow, placeholder: item.placeholder });
     setEditorOpen(true); setAlbumOpening(true); setPhotoLoading(true);
     try {
       const loaded = await loadAlbumPhoto(item.id);
@@ -337,12 +333,12 @@ function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => voi
     pendingOpenDecision.current?.(open);
     pendingOpenDecision.current = null;
   }
-  async function requestOpenAlbum(item: AlbumItem, thumbnailUrl?: string) {
+  async function requestOpenAlbum(item: AlbumItem) {
     if (editorOpen && hasUnsavedEdits(currentSnapshot, savedSnapshot.current)) {
       const confirmed = await new Promise<boolean>((resolve) => { pendingOpenDecision.current = resolve; setPendingOpenId(item.id); });
       if (!confirmed) return;
     }
-    await openAlbumPhoto(item, thumbnailUrl);
+    await openAlbumPhoto(item);
   }
   function finishProgress(label: string) {
     window.clearTimeout(progressTimer.current);
@@ -475,7 +471,7 @@ function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => voi
       <Grid className="editor-grid">
         <VStack as="section" className="preview-column" aria-label="미리보기">
           <HStack className={`preview-stage ${dragging ? 'is-dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={onDrop}>
-            {albumOpening && albumPlaceholder ? <AlbumLoadingPreview placeholder={albumPlaceholder} onLoaded={markAlbumPlaceholderLoaded} /> : photo && photo.id === selectedId ? <FramePreview key={`${photo.id}:${transformKey(selectedTransform)}`} image={photo.image} transform={selectedTransform} canvasRef={previewCanvas} slots={slots} logos={activeLogos} overrides={overrides} hasCameraLogo={Boolean(camera?.logoId)} hasFilmLogo={Boolean(film?.logoId)} onText={(key, value) => setOverrides((previous) => ({ ...previous, [key]: value }))} onLogo={setLogo} onReset={resetSlot} onError={setMessage} placeholder={albumPlaceholder} onPlaceholderLoaded={markAlbumPlaceholderLoaded} onLayoutReady={clearAlbumPlaceholder} /> : albumPlaceholder && photoLoading ? <AlbumLoadingPreview placeholder={albumPlaceholder} onLoaded={markAlbumPlaceholderLoaded} /> : saveOpen && savePreview ? <div className="frame-preview" style={{ width: savePreview.width }}><img className="frame-canvas" src={savePreview.src} alt="사진과 캡션 띠 미리보기" /></div> : <HStack className="empty-state"><HStack className="empty-art" aria-hidden="true" /><VStack className="empty-copy" hAlign="start">{photoLoading ? <Spinner size="sm" label="사진 불러오는 중..." /> : <ActionButton label="사진 선택" variant="primary" size="lg" isDisabled={albumBusy} onClick={() => fileInput.current?.click()} />}</VStack></HStack>}
+            {albumOpening && albumPlaceholder ? <AlbumLoadingPreview placeholder={albumPlaceholder} /> : photo && photo.id === selectedId ? <FramePreview key={`${photo.id}:${transformKey(selectedTransform)}`} image={photo.image} transform={selectedTransform} canvasRef={previewCanvas} slots={slots} logos={activeLogos} overrides={overrides} hasCameraLogo={Boolean(camera?.logoId)} hasFilmLogo={Boolean(film?.logoId)} onText={(key, value) => setOverrides((previous) => ({ ...previous, [key]: value }))} onLogo={setLogo} onReset={resetSlot} onError={setMessage} placeholder={albumPlaceholder} onLayoutReady={clearAlbumPlaceholder} /> : albumPlaceholder && photoLoading ? <AlbumLoadingPreview placeholder={albumPlaceholder} /> : saveOpen && savePreview ? <div className="frame-preview" style={{ width: savePreview.width }}><img className="frame-canvas" src={savePreview.src} alt="사진과 캡션 띠 미리보기" /></div> : <HStack className="empty-state"><HStack className="empty-art" aria-hidden="true" /><VStack className="empty-copy" hAlign="start">{photoLoading ? <Spinner size="sm" label="사진 불러오는 중..." /> : <ActionButton label="사진 선택" variant="primary" size="lg" isDisabled={albumBusy} onClick={() => fileInput.current?.click()} />}</VStack></HStack>}
           </HStack>
           <HStack className="photo-meta"><Text type="supporting">{photo ? photo.name : savePreview?.name ?? ''}</Text><HStack className="photo-meta-end" gap={3} align="center"><Text type="supporting">{photo ? sizeLabel(photo.image, selectedTransform) : savePreview?.dimensions ?? ''}</Text>
             <HStack gap={0.5}>

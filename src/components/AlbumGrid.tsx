@@ -15,23 +15,26 @@ import { AlbumDetail } from '@/components/AlbumDetail';
 import { AlbumList } from '@/components/AlbumList';
 import { CollageGrid } from '@/components/CollageGrid';
 import { InstaExportDialog } from '@/components/InstaExportDialog';
+import { PhotoGlow } from '@/components/PhotoGlow';
 import { albumPhotoLabel, deleteAlbumPhoto, initialAlbumPages, prepareAlbumExport, prepareAlbumShareBatch, readAlbumItem, readAlbumPage, reduceAlbumPages, sharePreparedPhoto, thumbnailKeysToRequest, type AlbumChange, type AlbumItem, type AlbumPage, type AlbumPages, type AlbumPagesAction, type PreparedShare, updateAlbumPhotoPublic } from '@/lib/album-gallery';
 import { bulkDeleteFailureMessage, bulkDownloadNames, deleteSequentially, pruneSelection } from '@/lib/album-list';
 import { migrateLegacyAlbumViewMode, writeAlbumViewMode, type AlbumViewMode } from '@/lib/album-view';
+import { backfillAlbumGlow } from '@/lib/album-glow';
 import { backfillAlbumPlaceholder } from '@/lib/album-placeholder';
 import { createFileOutput } from '@/lib/batch-export';
 import { describeError } from '@/lib/errors';
 import type { OwnerInitialAlbum } from '@/lib/home-initial';
-import { imageLoadHandlers } from '@/lib/image-settle';
+import { afterDecode, imageLoadHandlers } from '@/lib/image-settle';
 import { afterShareOutcome, bulkExportActions, currentExportPlatform, hasFileShare, SHARE_CHUNK_SIZE, singleExportButtons, type AlbumExportIntent, type ExportPlatform } from '@/lib/export-platform';
 import { albumPageLayoutPhotos, CREATE_TILE_ID } from '@/lib/layouts/collage';
+import type { Glow } from '@/lib/glow';
 import type { LayoutPhoto } from '@/lib/layouts/types';
 import type { Camera, Film } from '@/lib/models';
 import { requestDownloadUrls } from '@/lib/storage';
 
 export interface AlbumGridChange extends AlbumChange { afterId?: string; beforeId?: string }
 // initialPage: 서버가 렌더한 첫 페이지와 썸네일 서명 URL(없으면 지금처럼 브라우저가 받는다). initialView: 쿠키의 보기 선택
-interface Props { initialPage?: OwnerInitialAlbum | null; initialView?: AlbumViewMode; disabled: boolean; createDisabled: boolean; changes: AlbumGridChange[]; onChangeHandled: (sequence: number) => void; onCreate: () => void; onOpen: (item: AlbumItem, thumbnailUrl?: string) => Promise<void>; onDeleted: (id: string) => void; cameras: readonly Camera[]; films: readonly Film[] }
+interface Props { initialPage?: OwnerInitialAlbum | null; initialView?: AlbumViewMode; disabled: boolean; createDisabled: boolean; changes: AlbumGridChange[]; onChangeHandled: (sequence: number) => void; onCreate: () => void; onOpen: (item: AlbumItem) => Promise<void>; onDeleted: (id: string) => void; cameras: readonly Camera[]; films: readonly Film[] }
 
 // 저장 알림은 한 장당 한 건만 보내고, 이미 저장된 같은 묶음의 이웃으로 자리를 정한다.
 export function albumSaveChange(photos: readonly { id: string }[], saved: ReadonlyMap<string, { id: string }>, photoId: string, id: string, kind: 'insert' | 'update', sequence: number): AlbumGridChange {
@@ -43,10 +46,12 @@ export function albumSaveChange(photos: readonly { id: string }[], saved: Readon
   return { id, kind, sequence, afterId, beforeId };
 }
 
-type OrderedAlbumAction = AlbumPagesAction | { type: 'ordered-save'; item: AlbumItem; change: AlbumGridChange } | { type: 'public'; id: string; isPublic: boolean };
+type OrderedAlbumAction = AlbumPagesAction | { type: 'ordered-save'; item: AlbumItem; change: AlbumGridChange } | { type: 'public'; id: string; isPublic: boolean } | { type: 'glow'; id: string; glow: Glow };
 export function reduceOrderedAlbumPages(state: AlbumPages, action: OrderedAlbumAction): AlbumPages {
   // 공개 여부만 바꾸면 자리(updated_at 순서)는 그대로 둔다
   if (action.type === 'public') return { ...state, pages: state.pages.map((page) => page.items.some((item) => item.id === action.id) ? { ...page, items: page.items.map((item) => item.id === action.id ? { ...item, is_public: action.isPublic } : item) } : page) };
+  // 백필한 색 번짐도 자리는 그대로 두고 그 사진만 바꾼다(다음 로딩부터 쓰인다)
+  if (action.type === 'glow') return { ...state, pages: state.pages.map((page) => page.items.some((item) => item.id === action.id) ? { ...page, items: page.items.map((item) => item.id === action.id ? { ...item, glow: action.glow } : item) } : page) };
   if (action.type !== 'ordered-save') return reduceAlbumPages(state, action);
   const next = reduceAlbumPages(state, { type: 'saved', item: action.item, kind: action.change.kind });
   if (action.change.kind !== 'insert' || !next.pages.length) return next;
@@ -72,23 +77,34 @@ const serverPlatform = (): ExportPlatform => 'desktop';
 const serverFileShare = () => false;
 const THUMBNAIL_RENEW_MS = 55 * 60 * 1000;
 
-export function Tile({ item, url, disabled, platform = 'desktop', fileShare = false, onView, onOpen, onExport, onDelete, onImageError, onImageLoad }: {
-  item: AlbumItem; url?: string; disabled: boolean; platform?: ExportPlatform; fileShare?: boolean; onView: () => void; onOpen: () => void; onExport: (intent: AlbumExportIntent) => void; onDelete: () => void; onImageError: () => void; onImageLoad: (image: HTMLImageElement) => void;
+export function Tile({ item, url, disabled, failed = false, platform = 'desktop', fileShare = false, onView, onOpen, onExport, onDelete, onImageError, onImageLoad }: {
+  item: AlbumItem; url?: string; disabled: boolean; failed?: boolean; platform?: ExportPlatform; fileShare?: boolean; onView: () => void; onOpen: () => void; onExport: (intent: AlbumExportIntent) => void; onDelete: () => void; onImageError: () => void; onImageLoad: (image: HTMLImageElement) => void;
 }) {
-  const [visibleImage, setVisibleImage] = useState<{ url: string; renewed: boolean } | null>(null);
+  // renewed: 서명 URL 갱신으로 바뀐 이미지, cached: 처음부터 이미 받아져 있던 이미지 — 둘 다 걷힘 없이 바로
+  const [visibleImage, setVisibleImage] = useState<{ url: string; renewed: boolean; cached?: boolean } | null>(null);
   const [nonCorsUrls, setNonCorsUrls] = useState<Set<string>>(() => new Set());
+  // 로딩 효과: 보이는 중 → 걷히는 중 → 제거
+  const [glowPhase, setGlowPhase] = useState<'on' | 'fading' | 'off'>('on');
+  const glowFaded = useCallback(() => setGlowPhase('off'), []);
   const visibleUrl = visibleImage?.url ?? '';
   const label = albumPhotoLabel(item);
   const sources = [visibleUrl, url && url !== visibleUrl ? url : ''].filter(Boolean) as string[];
   const exportButtons = singleExportButtons(platform, fileShare);
+  function reveal(source: string, image: HTMLImageElement, cached: boolean) {
+    const renewed = Boolean(visibleImage);
+    onImageLoad(image);
+    if (renewed || cached) { setVisibleImage({ url: source, renewed, cached }); if (!renewed) setGlowPhase('off'); return; }
+    // 디코드가 끝난 뒤 사진과 효과 층을 함께 바꾼다
+    afterDecode(image, () => { setVisibleImage((current) => current ?? { url: source, renewed: false }); setGlowPhase((phase) => phase === 'on' ? 'fading' : phase); });
+  }
   return <>
-    {item.placeholder && <img className="album-placeholder" src={item.placeholder} alt="" aria-hidden="true" />}
+    {glowPhase !== 'off' && <PhotoGlow id={item.id} glow={item.glow} placeholder={item.placeholder} width={item.thumbnail_width} height={item.thumbnail_height} fading={glowPhase === 'fading'} onFaded={glowFaded} failed={failed} />}
     {/* 서명된 비공개 R2 주소는 이미지 최적화 서버를 통과하지 않는다. */}
     {sources.map((source) => {
       const visible = source === visibleUrl;
-      const noTransition = visible ? visibleImage?.renewed : Boolean(visibleImage);
+      const noTransition = visible ? visibleImage?.renewed || visibleImage?.cached : Boolean(visibleImage);
       const nonCors = nonCorsUrls.has(source);
-      return <img key={`${source}:${nonCors ? 'display' : 'cors'}`} className={`album-image${visible ? '' : ' album-image-pending'}${noTransition ? ' album-image-no-transition' : ''}`} crossOrigin={nonCors ? undefined : 'anonymous'} src={source} alt="" width={item.thumbnail_width} height={item.thumbnail_height} {...imageLoadHandlers((image) => { if (!visible) { setVisibleImage({ url: source, renewed: Boolean(visibleImage) }); onImageLoad(image); } }, () => {
+      return <img key={`${source}:${nonCors ? 'display' : 'cors'}`} className={`album-image${visible ? '' : ' album-image-pending'}${noTransition ? ' album-image-no-transition' : ''}`} crossOrigin={nonCors ? undefined : 'anonymous'} src={source} alt="" width={item.thumbnail_width} height={item.thumbnail_height} {...imageLoadHandlers((image, cached) => { if (!visible) reveal(source, image, cached); }, () => {
         // A cached non-CORS response or a CORS configuration error must not hide the photo.
         if (!nonCors) setNonCorsUrls((current) => new Set(current).add(source));
         else onImageError();
@@ -154,6 +170,10 @@ export function AlbumGrid({ initialPage = null, initialView = 'grid', disabled, 
   const pendingKeys = useRef(new Set<string>());
   const deletedIds = useRef(new Set<string>());
   const mounted = useRef(true);
+  // 재시도를 다 쓰고도 못 받은 썸네일 — 그 칸의 로딩 효과는 움직임을 멈춘다
+  const [failedKeys, setFailedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const clearFailed = useCallback((key: string) => setFailedKeys((current) => current.has(key) ? new Set([...current].filter((value) => value !== key)) : current), []);
+  const glowSaved = useCallback((id: string, glow: Glow) => { if (mounted.current && !deletedIds.current.has(id)) dispatch({ type: 'glow', id, glow }); }, []);
   const shareTimer = useRef<number | undefined>(undefined);
   const exportController = useRef<AbortController | null>(null);
   const moreGeneration = useRef(0);
@@ -253,7 +273,7 @@ export function AlbumGrid({ initialPage = null, initialView = 'grid', disabled, 
   
     function retryImage(key: string) {
       const count = retries.current.get(key) ?? 0;
-      if (count >= 2) { setError('앨범 이미지를 불러오지 못했습니다.'); return; }
+      if (count >= 2) { setError('앨범 이미지를 불러오지 못했습니다.'); setFailedKeys((current) => current.has(key) ? current : new Set(current).add(key)); return; }
       retries.current.set(key, count + 1);
       // 같은 초에 발급된 주소가 같아도 이미지가 다시 로드되도록 한다.
       void requestThumbnails([key], true, count + 1);
@@ -440,13 +460,13 @@ export function AlbumGrid({ initialPage = null, initialView = 'grid', disabled, 
   }
   function editItem(item: AlbumItem) {
     setDetailId(null);
-    void runAction('앨범 사진 불러오는 중...', () => onOpen(item, urls[item.thumbnail_key]));
+    void runAction('앨범 사진 불러오는 중...', () => onOpen(item));
   }
   function renderPhoto(id: string) {
     if (id === CREATE_TILE_ID) return <button type="button" className="album-create" aria-label="새로 만들기" disabled={createDisabled || moreLoading || actionBusy || sharing} onClick={onCreate}><Icon icon={PlusIcon} /><span>새로 만들기</span></button>;
     const item = byId.get(id);
     if (!item) return null;
-    return <Tile item={item} url={urls[item.thumbnail_key]} disabled={actionsDisabled} platform={platform} fileShare={fileShare} onView={() => { if (prepared && !prepared.photoIds.includes(item.id)) clearPrepared(); setError(''); setDetailId(item.id); }} onOpen={() => editItem(item)} onExport={(intent) => { void prepareExport(item, intent); }} onDelete={() => setDeleteTarget(item)} onImageError={() => retryImage(item.thumbnail_key)} onImageLoad={(image) => { retries.current.delete(item.thumbnail_key); backfillAlbumPlaceholder(item, image); }} />;
+    return <Tile item={item} url={urls[item.thumbnail_key]} disabled={actionsDisabled} failed={failedKeys.has(item.thumbnail_key)} platform={platform} fileShare={fileShare} onView={() => { if (prepared && !prepared.photoIds.includes(item.id)) clearPrepared(); setError(''); setDetailId(item.id); }} onOpen={() => editItem(item)} onExport={(intent) => { void prepareExport(item, intent); }} onDelete={() => setDeleteTarget(item)} onImageError={() => retryImage(item.thumbnail_key)} onImageLoad={(image) => { retries.current.delete(item.thumbnail_key); clearFailed(item.thumbnail_key); backfillAlbumPlaceholder(item, image); backfillAlbumGlow(item, image, glowSaved); }} />;
   }
   const listDisabled = actionsDisabled || Boolean(bulkDeleteIds);
   const selectedCount = selectedItems.length;
@@ -473,11 +493,11 @@ export function AlbumGrid({ initialPage = null, initialView = 'grid', disabled, 
       : <AlbumList items={items} urls={urls} cameras={cameras} films={films} selected={selected} onSelectedChange={setSelected} disabled={listDisabled} loading={album.loading}
         onView={(item) => { if (prepared && !prepared.photoIds.includes(item.id)) clearPrepared(); setError(''); setDetailId(item.id); }}
         onImageError={(item) => retryImage(item.thumbnail_key)}
-        onImageLoad={(item, image) => { retries.current.delete(item.thumbnail_key); backfillAlbumPlaceholder(item, image); }} />}
+        onImageLoad={(item, image) => { retries.current.delete(item.thumbnail_key); clearFailed(item.thumbnail_key); backfillAlbumPlaceholder(item, image); backfillAlbumGlow(item, image, glowSaved); }} />}
     {view === 'grid' && moreLoading && <div className="album-more-skeleton"><CollageGrid pages={morePlaceholders} renderPhoto={renderPlaceholder} /></div>}
     {album.hasMore && <div className="album-more"><ActionButton label={moreLoading ? '불러오는 중...' : '더 보기'} isDisabled={moreLoading || disabled || Boolean(changes.length) || actionBusy || sharing} onClick={() => { void more(); }} /></div>}
     {!detail && transfer && <div className="album-transfer-progress">{transfer}</div>}
-    {detail && <AlbumDetail key={`${detail.id}:${detail.rendered_key}`} item={detail} thumbnailUrl={urls[detail.thumbnail_key]} disabled={actionsDisabled} error={error} transfer={transfer} onClose={() => setDetailId(null)} onEdit={() => editItem(detail)} platform={platform} fileShare={fileShare} onExport={(intent) => { void prepareExport(detail, intent); }} onDelete={() => setDeleteTarget(detail)} onInsta={() => setInstaItems([detail])} onPublicChange={(value) => changePublic(detail.id, value)} />}
+    {detail && <AlbumDetail key={`${detail.id}:${detail.rendered_key}`} item={detail} disabled={actionsDisabled} error={error} transfer={transfer} onClose={() => setDetailId(null)} onEdit={() => editItem(detail)} platform={platform} fileShare={fileShare} onExport={(intent) => { void prepareExport(detail, intent); }} onDelete={() => setDeleteTarget(detail)} onInsta={() => setInstaItems([detail])} onPublicChange={(value) => changePublic(detail.id, value)} />}
     {instaItems && instaItems.length > 0 && <InstaExportDialog items={instaItems} names={bulkDownloadNames(instaItems)} platform={platform} fileShare={fileShare} onClose={() => setInstaItems(null)} />}
     <AlertDialog isOpen={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !actionBusy) setDeleteTarget(null); }} title="사진 삭제" description="앨범 사진과 원본, 완성본을 삭제할까요?" actionLabel="삭제" cancelLabel="취소" isActionLoading={actionBusy} onAction={() => { void remove(); }} />
     <AlertDialog isOpen={Boolean(bulkDeleteIds)} onOpenChange={(open) => { if (!open && !actionBusy) setBulkDeleteIds(null); }} title="사진 삭제"

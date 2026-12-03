@@ -171,10 +171,37 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .album-create span { white-space: nowrap; }
 /* 폰처럼 칸이 작으면 라벨을 숨기고 + 아이콘만(aria-label은 유지) */
 @container (max-width: 110px) { .album-create span { display: none; } }
-.album-placeholder { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; filter: blur(12px); transform: scale(1.08); }
-.album-image { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; opacity: 1; transition: opacity 200ms ease; }
-.album-image-pending { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
-.album-image-no-transition { transition: none; }
+/* 사진 칸 로딩 효과 — 합의 시안(exec/loading-fx/prototype-v4.html, 안개 모드) 수치 그대로.
+   바탕색은 효과 층 바깥(.photo-glow)에 두고 번짐·그레인(.photo-glow-fx)만 걷힌다. blur는 정적, 애니메이션은 transform만. */
+.photo-glow { position: absolute; inset: 0; overflow: hidden; container-type: inline-size; background: var(--glow-base, var(--color-background-muted)); pointer-events: none; }
+.photo-glow-fx { position: absolute; inset: 0; transition: opacity 700ms ease; }
+.photo-glow-fading .photo-glow-fx { opacity: 0; }
+/* 사진을 끝내 받지 못하면 효과 층은 남기되 움직임을 멈춘다 */
+.photo-glow-paused .photo-glow-blob, .photo-glow-paused .photo-glow-grain { animation-play-state: paused; }
+.photo-glow-blob { position: absolute; border-radius: 50%;
+  background: radial-gradient(closest-side, var(--c) 0%, color-mix(in srgb, var(--c) 62%, transparent) 30%, color-mix(in srgb, var(--c) 26%, transparent) 62%, transparent 100%);
+  /* 애니메이션이 없을 때(동작 줄이기)도 번짐이 제자리·기울기를 유지하도록 정적 기본값(= drift 100% 지점) */
+  transform: translate(-50%, -50%) rotate(var(--ang)) scale(var(--s0));
+  filter: blur(10cqw); opacity: .88; animation: photo-glow-drift var(--d) ease-in-out var(--delay) infinite alternate; will-change: transform; }
+@keyframes photo-glow-drift {
+  0%   { transform: translate(-50%, -50%) translate(var(--x0), var(--y0)) rotate(var(--ang)) scale(var(--s0)); }
+  50%  { transform: translate(-50%, -50%) translate(var(--x1), var(--y1)) rotate(calc(var(--ang) + var(--r1))) scale(var(--s1), var(--s0)); }
+  100% { transform: translate(-50%, -50%) rotate(var(--ang)) scale(var(--s0)); }
+}
+/* 공용 그레인 텍스처 한 장(SVG feTurbulence) */
+.photo-glow-grain { position: absolute; inset: -50%; background-image: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'180'%20height%3D'180'%3E%3Cfilter%20id%3D'n'%3E%3CfeTurbulence%20type%3D'fractalNoise'%20baseFrequency%3D'.85'%20numOctaves%3D'3'%20stitchTiles%3D'stitch'%2F%3E%3CfeColorMatrix%20values%3D'0%200%200%200%20.5%20%200%200%200%200%20.5%20%200%200%200%200%20.5%20%200%200%200%202.2%20-.6'%2F%3E%3C%2Ffilter%3E%3Crect%20width%3D'100%25'%20height%3D'100%25'%20filter%3D'url(%23n)'%2F%3E%3C%2Fsvg%3E"); background-size: 180px 180px; mix-blend-mode: soft-light; opacity: .75; pointer-events: none; animation: photo-glow-grain 1s steps(6) infinite; }
+@keyframes photo-glow-grain { 0% { transform: translate(0, 0); } 20% { transform: translate(-7%, 4%); } 40% { transform: translate(5%, -6%); } 60% { transform: translate(-4%, -3%); } 80% { transform: translate(6%, 5%); } 100% { transform: translate(0, 0); } }
+/* 상세보기처럼 사진 비율과 다른 영역에서는 사진이 들어갈 자리(object-fit: contain과 같은 상자)에만 그린다 */
+.photo-glow-fit { position: absolute; inset: 0; margin: auto; width: min(100cqw, 100cqh * var(--glow-r)); height: min(100cqh, 100cqw / var(--glow-r)); }
+@media (prefers-reduced-motion: reduce) {
+  .photo-glow-blob, .photo-glow-grain { animation: none; }
+  .photo-glow-fx { transition: opacity 200ms ease; }
+}
+/* 걷힘: 사진은 투명도 0→1·확대 1.04→1(시안 값) */
+.album-image { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; opacity: 1; transform: scale(1); transition: opacity 700ms ease, transform 900ms cubic-bezier(.2, .7, .2, 1); }
+.album-image-pending { position: absolute; inset: 0; opacity: 0; transform: scale(1.04); pointer-events: none; }
+/* 즉시 전환(캐시·서명 URL 갱신)은 동작 줄이기 설정의 짧은 전환보다도 이겨야 한다 — 그래서 두 클래스로 우선순위를 올린다 */
+.album-image.album-image-no-transition { transition: none; }
 .album-skeleton { position: absolute; inset: 0; z-index: 1; }
 .album-view { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .album-view:focus-visible { outline: 2px solid white; outline-offset: -4px; box-shadow: inset 0 0 0 6px #000; }
@@ -186,17 +213,17 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .album-detail-public { margin-right: auto; align-self: center; }
 .album-actions button:not(:hover):not(:active) { background-color: rgba(0, 0, 0, .4); }
 .album-detail { --album-detail-width: 96dvw; }
-.album-detail-image { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
-.album-detail-skeleton { position: absolute; inset: 0; }
+/* 상세보기 대기 화면은 사진 자리에 로딩 효과 — 사진 자리 계산에 컨테이너 크기(cqw·cqh)를 쓴다 */
+.album-detail-image { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; container-type: size; }
 .album-detail-image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.album-detail-thumbnail { filter: blur(12px); transform: scale(1.04); }
-.album-detail-rendered { opacity: 1; transition: opacity 200ms ease; }
-.album-detail-image .album-detail-pending, .editor-album-placeholder .album-detail-pending { opacity: 0; }
+.album-detail-rendered { opacity: 1; transform: scale(1); transition: opacity 700ms ease, transform 900ms cubic-bezier(.2, .7, .2, 1); }
+.album-detail-image .album-detail-pending { opacity: 0; transform: scale(1.04); }
+.album-detail-image .album-detail-instant { transition: none; }
 .editor-album-placeholder { position: relative; max-width: 100%; flex: 0 1 auto; overflow: hidden; background: var(--color-background-muted); }
-.editor-album-placeholder img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; filter: blur(12px); transform: scale(1.04); }
-.editor-album-progress { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 @media (prefers-reduced-motion: reduce) {
-  .album-image, .album-detail-rendered { transition: none; }
+  /* 걷힘은 짧은 투명도만 */
+  .album-image, .album-image-pending, .album-detail-rendered, .album-detail-image .album-detail-pending { transform: none; }
+  .album-image, .album-detail-rendered { transition: opacity 200ms ease; }
   .frame-preview { animation: none !important; transition: none !important; }
 }
 .album-detail-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; padding-top: 12px; }

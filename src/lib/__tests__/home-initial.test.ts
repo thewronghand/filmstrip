@@ -11,12 +11,15 @@ import { guestAuthMessage } from '@/lib/home-initial';
 import { loadHomeInitial } from '@/lib/home-initial.server';
 import { placeholderColumnAvailable } from '@/lib/album-placeholder';
 import { publicColumnAvailable } from '@/lib/album-visibility';
+import { glowColumnAvailable } from '@/lib/album-glow';
+
+const validGlow = { v: 1, base: '#aabbcc', blobs: [{ c: '#112233', x: 0.5, y: 0.5, rx: 0.5, ry: 0.42, a: 0 }] };
 
 const user = '11111111-1111-4111-8111-111111111111';
 const publicId = '00000000-0000-4000-8000-000000000001';
-const publicItem = { id: publicId, updated_at: '2026-11-24T00:00:00Z', taken_on: null, thumbnail_width: 10, thumbnail_height: 10, rendered_width: 20, rendered_height: 20, placeholder: null };
+const publicItem = { id: publicId, updated_at: '2026-11-24T00:00:00Z', taken_on: null, thumbnail_width: 10, thumbnail_height: 10, rendered_width: 20, rendered_height: 20, placeholder: null, glow: null };
 const thumbnailKey = (n: number) => `${user}/thumbnail/22222222-2222-4222-8222-${String(n).padStart(12, '0')}.jpg`;
-const ownerItem = (n: number, key = thumbnailKey(n)) => ({ id: `photo-${n}`, updated_at: '2026-11-24', original_key: 'o', rendered_key: 'r', thumbnail_key: key, thumbnail_width: 10, thumbnail_height: 10, original_filename: null, placeholder: null, is_public: true });
+const ownerItem = (n: number, key = thumbnailKey(n)) => ({ id: `photo-${n}`, updated_at: '2026-11-24', original_key: 'o', rendered_key: 'r', thumbnail_key: key, thumbnail_width: 10, thumbnail_height: 10, original_filename: null, placeholder: null, is_public: true, glow: null });
 
 // .select().order().order().range() 체인 — 결과를 그대로 돌려준다
 function photosQuery(...results: { data: unknown; error: unknown }[]) {
@@ -88,6 +91,7 @@ describe('first screen initial data (server)', () => {
   it('handles missing optional columns per request without touching the process-wide flags', async () => {
     mocks.getAuthorizedUser.mockResolvedValue({ status: 200, user: { id: user } });
     const { chain } = photosQuery(
+      { data: null, error: { code: '42703', message: 'column photos.glow does not exist' } },
       { data: null, error: { code: '42703', message: 'column photos.placeholder does not exist' } },
       { data: null, error: { code: '42703', message: 'column photos.is_public does not exist' } },
       { data: [ownerItem(1)], error: null },
@@ -95,15 +99,31 @@ describe('first screen initial data (server)', () => {
     const initial = await loadHomeInitial(null);
     expect(initial).toMatchObject({ mode: 'owner', album: { items: [ownerItem(1)] } });
     const columns = chain.select.mock.calls.map(([value]) => String(value));
-    expect(columns[0]).toMatch(/is_public,placeholder$/);
-    expect(columns[1]).toMatch(/,is_public$/);
-    expect(columns[2]).not.toMatch(/is_public|placeholder/);
+    expect(columns[0]).toMatch(/is_public,placeholder,glow$/);
+    expect(columns[1]).toMatch(/is_public,placeholder$/);
+    expect(columns[2]).toMatch(/,is_public$/);
+    expect(columns[3]).not.toMatch(/is_public|placeholder|glow/);
     // 서버에서는 전역 플래그를 끄지 않는다 — 다음 요청은 다시 모든 칸으로 시도
     expect(placeholderColumnAvailable()).toBe(true);
     expect(publicColumnAvailable()).toBe(true);
+    expect(glowColumnAvailable()).toBe(true);
     photosQuery({ data: [ownerItem(1)], error: null });
     await loadHomeInitial(null);
-    expect(String(mocks.from.mock.results.at(-1)?.value.select.mock.calls[0][0])).toMatch(/is_public,placeholder$/);
+    expect(String(mocks.from.mock.results.at(-1)?.value.select.mock.calls[0][0])).toMatch(/is_public,placeholder,glow$/);
+  });
+
+  it('passes only glow values that survive parseGlow (guest RPC and owner query)', async () => {
+    mocks.getAuthorizedUser.mockResolvedValue({ status: 401 });
+    mocks.rpc.mockImplementation(async (name: string) => name === 'public_album_page'
+      ? { data: [{ ...publicItem, glow: validGlow }, { ...publicItem, id: '00000000-0000-4000-8000-000000000002', glow: { v: 1, base: 'red', blobs: [] } }], error: null }
+      : { data: [], error: null });
+    const guest = await loadHomeInitial(null);
+    expect(guest.album?.items.map((item) => item.glow)).toEqual([validGlow, null]);
+
+    mocks.getAuthorizedUser.mockResolvedValue({ status: 200, user: { id: user } });
+    photosQuery({ data: [{ ...ownerItem(1), glow: validGlow }, { ...ownerItem(2), glow: { v: 2 } }], error: null });
+    const owner = await loadHomeInitial(null);
+    expect(owner.album?.items.map((item) => item.glow)).toEqual([validGlow, null]);
   });
 
   it('gives up on the album after the time limit so the first HTML is not held hostage', async () => {

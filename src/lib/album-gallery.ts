@@ -8,6 +8,7 @@ import { resolveStripDesign, stripDesignKey } from '@/lib/strip-design';
 import { exposureSpecKey, type FrameSlots, type LogoOverride, type SlotOverrides } from '@/lib/slots';
 import { isDefaultTransform, parsePhotoTransform, transformKey, type PhotoTransform } from '@/lib/transform';
 import { createClient } from '@/lib/supabase/browser';
+import type { Glow } from '@/lib/glow';
 import { ALBUM_PAGE_SIZE, albumColumns, normalizeAlbumItem, queryAlbumPage } from '@/lib/album-query';
 
 export { ALBUM_PAGE_SIZE };
@@ -21,6 +22,8 @@ export interface AlbumItem {
   thumbnail_height: number;
   original_filename: string | null;
   placeholder: string | null;
+  /** 로딩 효과 색 번짐(0007 전 DB·백필 전 사진은 없음) */
+  glow?: Glow | null;
   /** 게스트 공개 여부(칸이 없는 DB에서는 true) */
   is_public: boolean;
   taken_on?: string | null;

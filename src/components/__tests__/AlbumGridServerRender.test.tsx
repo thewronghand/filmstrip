@@ -48,6 +48,9 @@ describe('owner album hydrated from the server HTML', () => {
     expect(await hydrate('owner-grid.html', ownerElement('grid'))).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(container.querySelectorAll('button.album-view')).toHaveLength(3);
+    // 썸네일이 아직 오지 않은 칸은 서버가 그린 로딩 효과를 그대로 유지한다(첫 사진만 번짐 데이터 있음)
+    expect(container.querySelectorAll('.photo-glow')).toHaveLength(3);
+    expect(container.querySelectorAll('.photo-glow-blob')).toHaveLength(2);
   });
 
   it('hydrates the list view (saved date in Korea time) without mismatch', async () => {

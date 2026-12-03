@@ -30,8 +30,10 @@ beforeEach(() => { mocks.rpc.mockReset(); });
 
 describe('public album route', () => {
   it('returns the display-only page and no-store headers', async () => {
-    const item = { id: publicId, updated_at: '2026-11-24T00:00:00Z', taken_on: null, thumbnail_width: 10, thumbnail_height: 10, rendered_width: 20, rendered_height: 20, placeholder: null };
-    mocks.rpc.mockResolvedValue({ data: [{ ...item, thumbnail_key: 'leak' }], error: null });
+    const glow = { v: 1, base: '#aabbcc', blobs: [{ c: '#112233', x: 0.5, y: 0.5, rx: 0.5, ry: 0.42, a: 0 }] };
+    const item = { id: publicId, updated_at: '2026-11-24T00:00:00Z', taken_on: null, thumbnail_width: 10, thumbnail_height: 10, rendered_width: 20, rendered_height: 20, placeholder: null, glow };
+    // glow 안의 알 수 없는 키도 응답에 실리지 않는다(검사한 값만)
+    mocks.rpc.mockResolvedValue({ data: [{ ...item, thumbnail_key: 'leak', glow: { ...glow, extra: 'leak' } }], error: null });
     const response = await album(new Request('https://app.example/api/public/album?offset=30'));
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');

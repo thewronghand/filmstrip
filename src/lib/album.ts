@@ -1,6 +1,9 @@
 import { loadImage } from '@/lib/download';
 import { editorSnapshot } from '@/lib/album-gallery';
+import { glowColumnAvailable } from '@/lib/album-glow';
 import { createAlbumPlaceholder, placeholderColumnAvailable } from '@/lib/album-placeholder';
+import type { Glow } from '@/lib/glow';
+import { glowFromImage } from '@/lib/glow-image';
 import { publicColumnAvailable, retryWithoutMissingColumns } from '@/lib/album-visibility';
 import { loadFrameFonts } from '@/lib/font';
 import { drawFrame, type LogoImages } from '@/lib/frame';
@@ -56,6 +59,8 @@ export interface RenderedAlbumImages {
   thumbnailWidth: number;
   thumbnailHeight: number;
   placeholder: string | null;
+  /** 로딩 효과 색 번짐(계산 실패 시 null — 선택값) */
+  glow?: Glow | null;
 }
 
 /**
@@ -106,10 +111,12 @@ export async function renderAlbumImages(image: HTMLImageElement, slots: FrameSlo
     thumbnailContext.imageSmoothingQuality = 'high';
     thumbnailContext.drawImage(canvas, 0, 0, thumbnail.width, thumbnail.height);
     const thumbnailBlob = await canvasJpeg(thumbnailCanvas, 0.85);
+    // 색 번짐은 썸네일(시안이 분석한 것과 같은 크기)에서 — 아래 흐린 미리보기가 thumbnailCanvas를 덮어쓰기 전에
+    const glow = glowFromImage(thumbnailCanvas, thumbnail.width, thumbnail.height);
     const placeholder = createAlbumPlaceholder(canvas, layout.width, layout.height, thumbnailCanvas);
     return {
       rendered, renderedWidth: layout.width, renderedHeight: layout.height,
-      thumbnail: thumbnailBlob, thumbnailWidth: thumbnail.width, thumbnailHeight: thumbnail.height, placeholder,
+      thumbnail: thumbnailBlob, thumbnailWidth: thumbnail.width, thumbnailHeight: thumbnail.height, placeholder, glow,
     };
   } finally {
     canvas.width = 1; canvas.height = 1;
@@ -221,11 +228,12 @@ export async function saveAlbumPhoto(input: SaveAlbumPhoto, onProgress?: (progre
     };
     onProgress?.({ stage: 'database' });
     writeAttempted = true;
-    // 없는 칸(0003·0004 미적용)은 그 칸을 빼고 다시 쓴다 — 이미지는 다시 올리지 않는다
+    // 없는 칸(0003·0004·0007 미적용)은 그 칸을 빼고 다시 쓴다 — 이미지는 다시 올리지 않는다
     const write = () => {
       const payload = {
         ...changes,
         ...(placeholderColumnAvailable() ? { placeholder: input.images.placeholder } : {}),
+        ...(glowColumnAvailable() ? { glow: input.images.glow ?? null } : {}),
         ...(publicColumnAvailable() && input.isPublic !== undefined ? { is_public: input.isPublic } : {}),
       };
       return previous

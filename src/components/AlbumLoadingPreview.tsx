@@ -1,17 +1,13 @@
 'use client';
 
-import { Skeleton } from '@astryxdesign/core/Skeleton';
-import { Spinner } from '@astryxdesign/core/Spinner';
-import { useState } from 'react';
+import { PhotoGlow } from '@/components/PhotoGlow';
+import type { Glow } from '@/lib/glow';
 
-export interface AlbumPlaceholder { url?: string; width: number; height: number; loaded?: boolean }
+// 편집기에서 앨범 사진을 여는 동안의 대기 화면 — 사진 비율 자리에 로딩 효과(색 번짐). 원본 미리보기가 그려지면 부모가 뺀다.
+export interface AlbumPlaceholder { id: string; width: number; height: number; glow?: Glow | null; placeholder?: string | null }
 
-export function AlbumLoadingPreview({ placeholder, onLoaded }: { placeholder: AlbumPlaceholder; onLoaded?: (url: string) => void }) {
-  const [loadedUrl, setLoadedUrl] = useState(placeholder.loaded ? placeholder.url ?? '' : '');
-  const loaded = Boolean(placeholder.url && (placeholder.loaded || loadedUrl === placeholder.url));
+export function AlbumLoadingPreview({ placeholder }: { placeholder: AlbumPlaceholder }) {
   return <div className="editor-album-placeholder" style={{ width: `min(100%, calc(var(--preview-max-height, 700px) * ${placeholder.width / placeholder.height}))`, aspectRatio: `${placeholder.width} / ${placeholder.height}` }}>
-    {!loaded && <div className="album-detail-skeleton"><Skeleton width="100%" height="100%" /></div>}
-    {placeholder.url && <img src={placeholder.url} alt="" aria-hidden="true" className={loaded ? '' : 'album-detail-pending'} onLoad={() => { if (placeholder.url) { setLoadedUrl(placeholder.url); onLoaded?.(placeholder.url); } }} />}
-    <div className="editor-album-progress"><Spinner size="sm" label="사진 불러오는 중..." /></div>
+    <PhotoGlow id={placeholder.id} glow={placeholder.glow} placeholder={placeholder.placeholder} width={placeholder.width} height={placeholder.height} />
   </div>;
 }

@@ -23,6 +23,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -78,5 +79,56 @@ describe('album thumbnail lifecycle', () => {
     fire(images()[0], 'error');
     fire(images()[0], 'error');
     expect(callbacks.onImageError).toHaveBeenCalledOnce();
+  });
+
+  it('fades the glow out after the first thumbnail loads and then removes it', () => {
+    render('https://storage.test/fresh');
+    expect(container.querySelector('.photo-glow')).not.toBeNull();
+    fire(images()[0], 'load');
+    expect(images()[0].className).toBe('album-image');
+    const glow = container.querySelector('.photo-glow')!;
+    expect(glow.className).toContain('photo-glow-fading');
+    const fx = glow.querySelector('.photo-glow-fx')!;
+    act(() => { fx.dispatchEvent(Object.assign(new Event('transitionend', { bubbles: true }), { propertyName: 'opacity' })); });
+    expect(container.querySelector('.photo-glow')).toBeNull();
+  });
+
+  it('removes the glow even without a transitionend event', () => {
+    vi.useFakeTimers();
+    try {
+      render('https://storage.test/fresh');
+      fire(images()[0], 'load');
+      expect(container.querySelector('.photo-glow-fading')).not.toBeNull();
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(container.querySelector('.photo-glow')).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('waits for decode before revealing the photo and fading the glow', async () => {
+    let finish: () => void = () => {};
+    const decode = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    // jsdom에는 decode가 없다 — 브라우저처럼 붙인다
+    Object.defineProperty(HTMLImageElement.prototype, 'decode', { value: decode, configurable: true });
+    try {
+      render('https://storage.test/decoding');
+      fire(images()[0], 'load');
+      expect(decode).toHaveBeenCalledOnce();
+      expect(images()[0].className).toContain('album-image-pending');
+      expect(container.querySelector('.photo-glow-fading')).toBeNull();
+      await act(async () => { finish(); await Promise.resolve(); });
+      expect(images()[0].className).toBe('album-image');
+      expect(container.querySelector('.photo-glow-fading')).not.toBeNull();
+    } finally { delete (HTMLImageElement.prototype as { decode?: unknown }).decode; }
+  });
+
+  it('shows an already loaded (cached) thumbnail at once without the glow', () => {
+    const complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+    const width = vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(600);
+    try {
+      render('https://storage.test/cached');
+      expect(container.querySelector('.photo-glow')).toBeNull();
+      expect(images()[0].className).toContain('album-image-no-transition');
+      expect(images()[0].className).not.toContain('album-image-pending');
+    } finally { complete.mockRestore(); width.mockRestore(); }
   });
 });

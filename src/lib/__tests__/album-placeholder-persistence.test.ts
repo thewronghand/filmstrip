@@ -27,7 +27,7 @@ describe('placeholder column compatibility', () => {
     const { readAlbumPage, readAlbumItem } = await import('@/lib/album-gallery');
     expect((await readAlbumPage(0))[0].placeholder).toBe(images.placeholder);
     expect((await readAlbumItem(item.id)).placeholder).toBe(images.placeholder);
-    expect(mocks.db.events.map((event) => event.columns)).toEqual([expect.stringMatching(/,placeholder$/), expect.stringMatching(/,placeholder$/)]);
+    expect(mocks.db.events.map((event) => event.columns)).toEqual([expect.stringMatching(/,placeholder,glow$/), expect.stringMatching(/,placeholder,glow$/)]);
   });
 
   it('retries a missing page column once and disables later reads and writes for the session', async () => {

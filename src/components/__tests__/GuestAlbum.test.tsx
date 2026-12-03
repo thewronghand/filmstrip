@@ -96,6 +96,25 @@ describe('guest album rendered by the server', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(container.querySelectorAll('img.album-image')).toHaveLength(2);
     expect(container.querySelectorAll('img.album-image-pending')).toHaveLength(0);
+    // 하이드레이션 전에 받아진 썸네일은 로딩 효과·걷힘 없이 바로(번쩍임 방지)
+    expect(container.querySelectorAll('.photo-glow')).toHaveLength(0);
+    expect(container.querySelectorAll('img.album-image-no-transition')).toHaveLength(2);
+  });
+
+  it('keeps the server-rendered glow (same blob styles) while thumbnails are still loading', async () => {
+    respond([]);
+    act(() => root.unmount());
+    const html = readFileSync(`${SERVER_HTML_DIR}/guest-grid.html`, 'utf8');
+    container.innerHTML = html;
+    const errors: unknown[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { errors.push(args.map(String).join(' ')); });
+    await act(async () => { root = hydrateRoot(container, guestElement(), { onRecoverableError: (error) => errors.push(error) }); });
+    expect(errors).toEqual([]);
+    expect(container.querySelectorAll('.photo-glow')).toHaveLength(2);
+    // 번짐 스타일(id 고정 난수)이 서버 HTML 그대로다
+    const blobs = [...container.querySelectorAll('.photo-glow-blob')].map((blob) => blob.getAttribute('style'));
+    expect(blobs).toHaveLength(2);
+    for (const style of blobs) expect(html).toContain(`style="${style}"`);
   });
 
   it('requests only the thumbnails the server could not sign', async () => {
