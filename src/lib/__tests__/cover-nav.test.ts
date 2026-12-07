@@ -33,7 +33,7 @@ describe('settleTarget', () => {
 });
 
 describe('easeOutQuart', () => {
-  it('starts fast and ends at 1, clamped', () => {
+  it('처음에 빨리 출발하고 1에서 끝난다(범위 밖은 자른다)', () => {
     expect(easeOutQuart(0)).toBe(0);
     expect(easeOutQuart(1)).toBe(1);
     expect(easeOutQuart(0.1)).toBeGreaterThan(0.3);
@@ -44,11 +44,11 @@ describe('easeOutQuart', () => {
 });
 
 describe('dragCommit', () => {
-  it('commits a mostly vertical drag past the threshold', () => {
+  it('기준 거리를 넘은 세로 위주 끌기는 바로 확정한다', () => {
     expect(dragCommit(0, -24)).toBe('up');
     expect(dragCommit(5, 30)).toBe('down');
   });
-  it('waits for short or sideways drags', () => {
+  it('짧거나 옆으로 더 간 끌기는 기다린다', () => {
     expect(dragCommit(0, -23)).toBeNull();
     expect(dragCommit(40, -30)).toBeNull();
     expect(dragCommit(30, 30)).toBeNull();

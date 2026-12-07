@@ -41,6 +41,7 @@ describe('first HTML rendered without a browser', () => {
     // 2026-11-23T20:00:00Z = 한국 시간 11월 24일
     expect(html).toContain('2026.11.24');
     expect(html).not.toContain('2026.11.23');
+    expect(html).not.toContain('<link rel="preload" as="image" href="https://storage.test/1"');
     await expect(html).toMatchFileSnapshot('./__server_html__/owner-list.html');
   });
 

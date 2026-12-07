@@ -32,7 +32,7 @@ export function easeOutQuart(t: number): number {
 
 /** 손가락을 끄는 중에 세로 이동으로 볼 거리 — 넘으면 손을 떼기 전에 바로 넘긴다 */
 export const DRAG_COMMIT_PX = 24;
-/** 끄는 중의 세로 이동 판정: 세로로 충분히, 가로보다 더 움직였을 때만 */
+/** 끄는 중의 세로 이동 판정: 세로로 충분히, 가로보다 더 움직였을 때만. 커버가 2개 이상이 되면 대각선이 가로 넘김 대신 여기서 확정될 수 있어 비율(|dy| > |dx|*1.5 등)을 다시 볼 것 */
 export function dragCommit(dx: number, dy: number, threshold = DRAG_COMMIT_PX): 'up' | 'down' | null {
   if (Math.abs(dy) < threshold || Math.abs(dy) <= Math.abs(dx)) return null;
   return dy < 0 ? 'up' : 'down';
