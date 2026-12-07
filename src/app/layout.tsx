@@ -1,9 +1,13 @@
 import type { Metadata } from 'next';
+import { preload } from 'react-dom';
 import { Providers } from '@/app/providers';
-import { coverMincho, coverSerif } from '@/covers/fonts';
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
 import '@astryxdesign/theme-neutral/theme.css';
 import './globals.css';
+import '@/covers/fonts.css';
+
+// 첫 화면 커버 글꼴은 CSS를 다 읽기 전에 받기 시작한다(사진과 같은 순간에 출발)
+const COVER_FONTS = ['/fonts/cover/newsreader-opsz-basic.woff2', '/fonts/cover/shippori-mincho-800-takayama.woff2'];
 
 export const metadata: Metadata = {
   title: 'filmstrip',
@@ -11,6 +15,6 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  // 커버 글꼴은 서버 트리(여기)에서 써야 next/font가 첫 HTML에 미리 받기 링크를 붙인다(클라이언트 컴포넌트에서만 쓰면 CSS를 읽은 뒤에야 받는다)
-  return <html lang="ko" data-theme="light" data-astryx-theme="neutral" className={`${coverSerif.variable} ${coverMincho.variable}`}><body><Providers>{children}</Providers></body></html>;
+  COVER_FONTS.forEach((href) => preload(href, { as: 'font', type: 'font/woff2', crossOrigin: 'anonymous' }));
+  return <html lang="ko" data-theme="light" data-astryx-theme="neutral"><body><Providers>{children}</Providers></body></html>;
 }

@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
-  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)), 'next/font/local': fileURLToPath(new URL('./src/test/next-font-local.ts', import.meta.url)) } },
+  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   // 커버 사진 같은 정적 이미지 import를 Next처럼 StaticImageData 모양으로(크기·흐린 미리보기는 시험용 값)
   plugins: [{
     name: 'static-image-import',
