@@ -314,3 +314,30 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .album-list-private { display: inline-flex; align-items: center; }
 .album-list-private svg { width: 16px; height: 16px; }
 .album-list-empty { margin: 0; padding: 16px 0; color: var(--color-text-secondary); }
+
+/* 커버 화면(홈 첫 화면) — 넓은 화면: 왼쪽 커버(사진 비율) + 오른쪽 바탕색·큰 로고 / 세로 화면: 커버만.
+   커버 안은 작품 내용이라 커버마다 정한 색(--cover-bg/--cover-ink)을 쓴다. */
+.cover-landing { position: relative; display: flex; height: 100svh; overflow: hidden; background: var(--cover-bg); color: var(--cover-ink); transition: background-color 1.2s ease, color 1.2s ease; touch-action: pinch-zoom; }
+.cover-stage { position: relative; flex: none; height: 100%; aspect-ratio: var(--cover-aspect, 0.75); transition: width 1.2s ease; }
+.cover-slide { position: absolute; inset: 0; opacity: 0; transform: scale(1.03); transition: opacity 1.2s ease, transform 1.6s ease; }
+.cover-slide[data-active] { opacity: 1; transform: none; }
+.cover-art { position: absolute; inset: 0; overflow: hidden; container-type: inline-size; }
+.cover-side { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; container-type: inline-size; }
+.cover-logo { display: flex; align-items: center; gap: 4cqw; font-size: 11cqw; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
+.cover-emblem { width: 0.82em; height: 0.82em; flex: none; }
+.cover-controls { position: absolute; left: 0; right: 0; bottom: 32px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.cover-pager { display: flex; align-items: center; gap: 12px; }
+.cover-count { min-width: 5.5em; text-align: center; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
+.cover-button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid transparent; border-radius: 0; background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.cover-button svg { width: 18px; height: 18px; }
+.cover-button:hover { border-color: currentColor; }
+.cover-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+/* 세로로 긴 화면(폰): 커버만. 로고·조작 없이 쓸어서 넘긴다(위로 격자, 좌우로 다음 커버). 높이는 커버만큼 — 아래로 격자가 살짝 보인다 */
+@media (max-aspect-ratio: 1 / 1) {
+  .cover-landing { height: auto; }
+  .cover-stage { width: min(100%, calc(100svh * var(--cover-aspect, 0.75))); height: auto; margin: 0 auto; }
+  .cover-side { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cover-landing, .cover-slide { transition-duration: 0.01s; }
+}
