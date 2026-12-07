@@ -27,6 +27,7 @@ import { ActionButton } from '@/components/ActionButton';
 import { AlbumGrid, albumSaveChange, type AlbumGridChange } from '@/components/AlbumGrid';
 import { CoverLanding } from '@/components/CoverLanding';
 import { COVERS } from '@/covers';
+import type { CoverAssets } from '@/covers/assets';
 import type { CoverEntry } from '@/covers/types';
 import { AlbumLoadingPreview, type AlbumPlaceholder } from '@/components/AlbumLoadingPreview';
 import { FloatingField } from '@/components/FloatingField';
@@ -520,7 +521,7 @@ function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => voi
 }
 
 // 첫 화면은 서버(page.tsx)가 쿠키로 로그인 여부·첫 페이지·보기 선택을 정해 넘긴다 — 세션 확인 왕복 없이 바로 그린다.
-export function HomeClient({ initial, initialView }: { initial: HomeInitial; initialView: AlbumViewMode }) {
+export function HomeClient({ initial, initialView, coverAssets }: { initial: HomeInitial; initialView: AlbumViewMode; coverAssets: CoverAssets }) {
   const [authenticated, setAuthenticated] = useState(initial.mode === 'owner');
   const [authMessage, setAuthMessage] = useState(initial.mode === 'guest' ? initial.authMessage : '');
   // 서버가 준 첫 페이지는 처음 그 화면에만 쓴다(로그아웃 뒤 게스트 화면은 지금처럼 API로 받는다)
@@ -564,7 +565,7 @@ export function HomeClient({ initial, initialView }: { initial: HomeInitial; ini
   if (demo) { const Demo = demo.component; return <Demo count={demo.count} />; }
   // 커버가 있으면 첫 화면은 커버, 한 번 스크롤하면 바로 아래 격자(게스트·소유자 같은 커버)
   return <>
-    {covers.length > 0 && <CoverLanding covers={covers} />}
+    {covers.length > 0 && <CoverLanding covers={covers} assets={coverAssets} />}
     <div id="album">
       {authenticated
         ? <Editor initialAlbum={ownerInitial} initialView={initialView} onSignOut={() => { clearLogoCache(); setAuthenticated(false); setAuthMessage(''); }} />

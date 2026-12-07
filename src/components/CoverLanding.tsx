@@ -2,6 +2,7 @@
 
 import { ArrowDownIcon, ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import type { CoverAssets } from '@/covers/assets';
 import type { CoverEntry } from '@/covers/types';
 import { classifySwipe, easeInOutCubic, settleTarget, stepCover } from '@/lib/cover-nav';
 
@@ -22,10 +23,10 @@ function Emblem() {
 }
 
 /**
- * 홈 첫 화면의 커버(작품) 캐러셀. 넓은 화면은 왼쪽 3:4 커버 + 오른쪽 바탕색·큰 로고, 세로 화면은 위 커버 + 아래 로고.
+ * 홈 첫 화면의 커버(작품) 캐러셀. 넓은 화면은 왼쪽 커버 + 오른쪽 바탕색·큰 로고, 세로 화면은 위 커버 + 아래 로고.
  * 커버에서 아래로 한 번(휠·스와이프·키) 움직이면 바로 아래 격자 맨 위로 부드럽게 이동하고, 격자 맨 위에서 위로 움직이면 돌아온다.
  */
-export function CoverLanding({ covers }: { covers: CoverEntry[] }) {
+export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets: CoverAssets }) {
   const root = useRef<HTMLElement>(null);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -192,14 +193,14 @@ export function CoverLanding({ covers }: { covers: CoverEntry[] }) {
   }, [gridTop, scrollToY, go, count]);
 
   if (!current) return null;
-  const style = { '--cover-bg': current.bg, '--cover-ink': current.ink } as CSSProperties;
+  const style = { '--cover-bg': current.bg, '--cover-ink': current.ink, '--cover-aspect': current.aspect } as CSSProperties;
   return <section ref={root} className="cover-landing" style={style} aria-roledescription="carousel" aria-label="커버">
     <div className="cover-stage" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
       {covers.map((cover, position) => {
         const active = position === index;
         const Art = cover.Art;
         return <div key={cover.id} className="cover-slide" data-active={active || undefined} role="group" aria-roledescription="slide" aria-label={`${position + 1} / ${count} ${cover.label}`} aria-hidden={!active} inert={!active}>
-          <div className="cover-art"><Art active={active} priority={position === 0} /></div>
+          <div className="cover-art"><Art active={active} priority={position === 0} assets={assets} /></div>
         </div>;
       })}
     </div>

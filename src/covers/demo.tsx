@@ -8,6 +8,6 @@ function DemoArt({ text, ink }: { text: string; ink: string }) {
 }
 
 export const DEMO_COVERS: CoverEntry[] = [
-  { id: 'demo-a', label: '시험 커버 1', bg: '#efe4c8', ink: '#2b241c', Art: () => <DemoArt text="ONE" ink="#2b241c" /> },
-  { id: 'demo-b', label: '시험 커버 2', bg: '#1f2a33', ink: '#e9e2d0', Art: () => <DemoArt text="TWO" ink="#e9e2d0" /> },
+  { id: 'demo-a', label: '시험 커버 1', bg: '#efe4c8', ink: '#2b241c', aspect: 3 / 4, Art: () => <DemoArt text="ONE" ink="#2b241c" /> },
+  { id: 'demo-b', label: '시험 커버 2', bg: '#1f2a33', ink: '#e9e2d0', aspect: 2 / 3, Art: () => <DemoArt text="TWO" ink="#e9e2d0" /> },
 ];

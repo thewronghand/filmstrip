@@ -1,0 +1,41 @@
+/* 001 takayama — 사진 전체 위에 카드 하나. 카드 윗부분은 뚫린 창(사진이 그대로 비침)이라 신호등을 액자처럼 잡고,
+   아랫부분에 글. 단위는 대지 폭 기준 cqw(대지 높이 ≈ 150.6cqw). */
+.root { position: absolute; inset: 0; font-family: var(--font-family-body); }
+.photo { object-fit: cover; }
+
+/* 하늘 쪽 디자인 표기: 사진에서 뽑은 색 + 글꼴 */
+.board { position: absolute; left: 8%; top: 13.5%; display: flex; align-items: flex-start; gap: 6cqw; color: #2a2622; }
+.label { margin: 0 0 1.3cqw; font-size: 1.5cqw; font-weight: 700; letter-spacing: 0.1em; }
+.swatches { display: flex; gap: 1.3cqw; }
+.swatch { flex: none; width: 3.8cqw; height: 3.8cqw; border-radius: 50%; box-shadow: 0 0 0 0.25cqw #f7f5ef; }
+.hexes { display: flex; gap: 1.3cqw; margin-top: 0.9cqw; }
+.hexes span { flex: none; width: 3.8cqw; text-align: center; font-size: 0.85cqw; white-space: nowrap; color: #4a463f; }
+.typeName { margin: 0; font-size: 3.2cqw; font-weight: 600; letter-spacing: -0.01em; line-height: 1; }
+.typeNote { margin: 0.8cqw 0 0; font-size: 1.3cqw; color: #4a463f; }
+
+.card { position: absolute; left: 25.7%; width: 59.6%; top: 39.5%; height: 51.2%; display: flex; flex-direction: column; filter: drop-shadow(0 0.8cqw 2.4cqw #0004); }
+/* 창: 테두리만 카드색, 가운데는 투명(사진이 그대로 비침) */
+.window { position: relative; flex: none; height: 36cqw; border: 2.6cqw solid #f7f5ef; border-bottom-width: 0; box-shadow: inset 0 0 0 0.25cqw #0000001f; }
+.kanji { position: absolute; right: 2.4cqw; bottom: 1.6cqw; font-size: 7.4cqw; font-weight: 700; line-height: 1; letter-spacing: 0.06em; color: #f7f5ef; text-shadow: 0 0.2cqw 1.6cqw #0007; }
+.text { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 2.4cqw 3.4cqw 2cqw; background: #f7f5ef; color: #2a2622; }
+.kicker { margin: 0; font-size: 1.45cqw; font-weight: 600; letter-spacing: 0.08em; color: #da2406; }
+.title { margin: 0.2cqw 0 0; font-size: 6.8cqw; font-weight: 800; line-height: 1; letter-spacing: -0.035em; color: #2a2622; }
+.weather { display: grid; grid-template-columns: auto auto 1fr; align-items: center; column-gap: 2.2cqw; margin: auto 0; }
+.cloud { width: 10cqw; height: 10cqw; color: #5f5a53; stroke-width: 1.4; }
+.temp { margin: 0; font-size: 9cqw; font-weight: 600; line-height: 1; letter-spacing: -0.04em; color: #2a2622; }
+.temp span { font-size: 3.6cqw; font-weight: 500; vertical-align: 0.55em; margin-left: 0.3cqw; }
+.condition { margin: 0; display: flex; flex-direction: column; gap: 0.5cqw; font-size: 3.6cqw; font-weight: 600; line-height: 1.1; color: #2a2622; }
+.condition span { font-size: 1.45cqw; font-weight: 500; color: #5f5a53; }
+.meta { display: flex; align-items: center; gap: 1.6cqw; margin: 0; padding-top: 1.3cqw; border-top: 0.18cqw solid #2a262233; font-size: 1.45cqw; color: #5f5a53; white-space: nowrap; }
+.logo { display: block; height: 1.7cqw; width: auto; }
+.logoText { font-size: 1.6cqw; font-weight: 800; letter-spacing: 0.12em; color: #2a2622; }
+.date { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+/* 폰 폭(대지 480px 이하)에서는 작은 글자를 읽을 수 있게 키운다 */
+@container (max-width: 480px) {
+  .kicker, .label, .typeNote { font-size: 2.1cqw; }
+  .hexes { display: none; }
+  .condition span { font-size: 2cqw; }
+  .meta { font-size: 1.85cqw; gap: 1.2cqw; }
+  .logo { height: 2.1cqw; }
+}

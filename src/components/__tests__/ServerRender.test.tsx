@@ -47,12 +47,15 @@ describe('first HTML rendered without a browser', () => {
     ['guest with the first page and an auth message', { mode: 'guest', authMessage: '허용되지 않은 계정입니다.', album: guestInitial }, 'grid'],
     ['guest without a first page (server fallback)', { mode: 'guest', authMessage: '', album: null }, 'grid'],
   ] as const)('renders HomeClient for %s without throwing', (_label, initial, view) => {
-    const html = renderToString(<Providers><HomeClient initial={initial} initialView={view} /></Providers>);
+    const html = renderToString(<Providers><HomeClient initial={initial} initialView={view} coverAssets={{}} /></Providers>);
     expect(html).toContain('class="site-header"');
     if (initial.mode === 'owner') expect(html).toContain('로그아웃'); else expect(html).toContain('로그인');
     if (initial.mode === 'guest' && initial.authMessage) expect(html).toContain(initial.authMessage);
     if (initial.album) expect(html).toContain('class="collage-grid"');
     if (view === 'list') expect(html).toContain('class="album-list"');
+    // 커버가 등록돼 있으면 서버 HTML에 커버 화면이 먼저 그려진다(로고 서명이 없으면 글자로)
+    expect(html).toContain('class="cover-landing"');
+    expect(html).toContain('MINOLTA');
   });
 });
 
