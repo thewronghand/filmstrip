@@ -3,8 +3,6 @@
 import { CloudIcon } from '@heroicons/react/24/outline';
 import Image from 'next/image';
 import { useState } from 'react';
-import '@fontsource-variable/newsreader/opsz.css';
-import '@fontsource/shippori-mincho/japanese-800.css';
 import { MINOLTA_LOGO_KEY, type CoverAssets } from '@/covers/assets';
 import photo from './photo.jpg';
 import styles from './Cover.module.css';

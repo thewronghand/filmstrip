@@ -1,0 +1,20 @@
+/* 커버 글꼴 — 커버에 실제로 쓰는 글자만 남긴 서브셋(public/fonts/cover/, OFL 라이선스 파일 동봉).
+   Newsreader: 기본 라틴·°·문장부호, opsz 전체·wght 400~600 / Shippori Mincho ExtraBold: 高山歩車分離式만.
+   글자를 바꾸면 서브셋을 다시 만들고 파일 이름도 바꾼다(1년 immutable 캐시 — next.config.ts).
+   font-display: block — 작은 파일을 미리 받으므로, 기본 글꼴로 그렸다가 굵기·모양이 바뀌는 장면 대신 잠깐(최대 3초) 비워 둔다.
+   next/font는 개발 서버(webpack + StyleX babel 설정)에서 못 써서 직접 선언하고, 미리 받기는 app/layout.tsx가 건다. */
+@font-face {
+  font-family: 'Cover Serif';
+  src: url('/fonts/cover/newsreader-opsz-basic.woff2') format('woff2');
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Cover Mincho';
+  src: url('/fonts/cover/shippori-mincho-800-takayama.woff2') format('woff2');
+  font-weight: 800;
+  font-style: normal;
+  font-display: block;
+}
+:root { --font-cover-serif: 'Cover Serif'; --font-cover-mincho: 'Cover Mincho'; }

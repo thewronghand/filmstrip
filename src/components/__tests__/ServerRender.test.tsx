@@ -20,6 +20,9 @@ describe('first HTML rendered without a browser', () => {
     expect(html).toMatch(/class="collage-photo" style="--d-l-a:[^"]*--m-h-c:/);
     expect(html).toContain(`src="${guestInitial.urls[guestInitial.items[0].id]}"`);
     expect(html).not.toContain('visibility:hidden');
+    // 격자는 커버 아래라 지연 로딩 — 첫 화면 커버 사진과 다투는 미리 받기 링크를 붙이지 않는다
+    expect(html).toContain('loading="lazy"');
+    expect(html).not.toContain(`<link rel="preload" as="image" href="${guestInitial.urls[guestInitial.items[0].id]}"`);
     await expect(html).toMatchFileSnapshot('./__server_html__/guest-grid.html');
   });
 
@@ -27,6 +30,7 @@ describe('first HTML rendered without a browser', () => {
     const html = renderToString(ownerElement('grid'));
     expect(html).toContain('aria-label="새로 만들기"');
     expect(html).toContain('src="https://storage.test/1"');
+    expect(html).not.toContain('<link rel="preload" as="image" href="https://storage.test/1"');
     expect(html).toMatch(/class="collage-photo" style="--d-l-a:/);
     await expect(html).toMatchFileSnapshot('./__server_html__/owner-grid.html');
   });
@@ -37,6 +41,7 @@ describe('first HTML rendered without a browser', () => {
     // 2026-11-23T20:00:00Z = 한국 시간 11월 24일
     expect(html).toContain('2026.11.24');
     expect(html).not.toContain('2026.11.23');
+    expect(html).not.toContain('<link rel="preload" as="image" href="https://storage.test/1"');
     await expect(html).toMatchFileSnapshot('./__server_html__/owner-list.html');
   });
 

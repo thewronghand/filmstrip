@@ -42,7 +42,7 @@ function ListThumbnail({ item, url, disabled, onView, onImageError, onImageLoad 
   const nonCors = url ? nonCorsUrls.has(url) : false;
   return <button type="button" className="album-list-thumbnail" tabIndex={-1} aria-hidden="true" disabled={disabled} onClick={onView}>
     {item.placeholder && <img className="album-list-placeholder" src={item.placeholder} alt="" aria-hidden="true" />}
-    {url && <img key={`${url}:${nonCors ? 'display' : 'cors'}`} className="album-list-image" crossOrigin={nonCors ? undefined : 'anonymous'} src={url} alt="" {...imageLoadHandlers(onImageLoad, () => {
+    {url && <img key={`${url}:${nonCors ? 'display' : 'cors'}`} loading="lazy" className="album-list-image" crossOrigin={nonCors ? undefined : 'anonymous'} src={url} alt="" {...imageLoadHandlers(onImageLoad, () => {
       if (!nonCors) setNonCorsUrls((current) => new Set(current).add(url));
       else onImageError();
     })} />}

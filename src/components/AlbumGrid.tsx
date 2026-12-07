@@ -99,12 +99,12 @@ export function Tile({ item, url, disabled, failed = false, platform = 'desktop'
   }
   return <>
     {glowPhase !== 'off' && <PhotoGlow id={item.id} glow={item.glow} placeholder={item.placeholder} width={item.thumbnail_width} height={item.thumbnail_height} fading={glowPhase === 'fading'} onFaded={glowFaded} failed={failed} />}
-    {/* 서명된 비공개 R2 주소는 이미지 최적화 서버를 통과하지 않는다. */}
+    {/* 서명된 비공개 R2 주소는 이미지 최적화 서버를 통과하지 않는다. 격자는 커버 아래라 지연 로딩. */}
     {sources.map((source) => {
       const visible = source === visibleUrl;
       const noTransition = visible ? visibleImage?.renewed || visibleImage?.cached : Boolean(visibleImage);
       const nonCors = nonCorsUrls.has(source);
-      return <img key={`${source}:${nonCors ? 'display' : 'cors'}`} className={`album-image${visible ? '' : ' album-image-pending'}${noTransition ? ' album-image-no-transition' : ''}`} crossOrigin={nonCors ? undefined : 'anonymous'} src={source} alt="" width={item.thumbnail_width} height={item.thumbnail_height} {...imageLoadHandlers((image, cached) => { if (!visible) reveal(source, image, cached); }, () => {
+      return <img key={`${source}:${nonCors ? 'display' : 'cors'}`} loading="lazy" className={`album-image${visible ? '' : ' album-image-pending'}${noTransition ? ' album-image-no-transition' : ''}`} crossOrigin={nonCors ? undefined : 'anonymous'} src={source} alt="" width={item.thumbnail_width} height={item.thumbnail_height} {...imageLoadHandlers((image, cached) => { if (!visible) reveal(source, image, cached); }, () => {
         // A cached non-CORS response or a CORS configuration error must not hide the photo.
         if (!nonCors) setNonCorsUrls((current) => new Set(current).add(source));
         else onImageError();

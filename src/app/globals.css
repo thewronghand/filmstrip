@@ -323,8 +323,9 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .cover-slide[data-active] { opacity: 1; transform: none; }
 .cover-art { position: absolute; inset: 0; overflow: hidden; container-type: inline-size; }
 .cover-side { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; container-type: inline-size; }
-.cover-logo { display: flex; align-items: center; gap: 4cqw; font-size: 11cqw; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
+.cover-logo { display: flex; align-items: center; gap: 4cqw; font-size: 11cqw; }
 .cover-emblem { width: 0.82em; height: 0.82em; flex: none; }
+.cover-wordmark { width: calc(1em * 8045 / 2048); height: 1em; flex: none; }
 .cover-controls { position: absolute; left: 0; right: 0; bottom: 32px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .cover-pager { display: flex; align-items: center; gap: 12px; }
 .cover-count { min-width: 5.5em; text-align: center; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }

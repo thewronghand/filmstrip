@@ -15,8 +15,6 @@
     "@astryxdesign/theme-neutral": "0.7.16",
     "@aws-sdk/client-s3": "^3.1171.0",
     "@aws-sdk/s3-request-presigner": "^3.1171.0",
-    "@fontsource-variable/newsreader": "^5.3.1",
-    "@fontsource/shippori-mincho": "^5.3.1",
     "@heroicons/react": "^2.2.0",
     "@stylexjs/stylex": "0.19.2",
     "@supabase/ssr": "^0.12.7",

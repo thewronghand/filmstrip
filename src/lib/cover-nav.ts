@@ -24,8 +24,16 @@ export function settleTarget(y: number, gridTop: number, direction: 'down' | 'up
   return direction === 'down' ? gridTop : 0;
 }
 
-/** 부드러운 이동 곡선 */
-export function easeInOutCubic(t: number): number {
+/** 이동 곡선 — 처음에 빨리 출발하고 끝에서 천천히 멈춘다(조금만 움직여도 한 번에 '슉' 넘어가는 느낌) */
+export function easeOutQuart(t: number): number {
   const x = Math.min(1, Math.max(0, t));
-  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  return 1 - Math.pow(1 - x, 4);
+}
+
+/** 손가락을 끄는 중에 세로 이동으로 볼 거리 — 넘으면 손을 떼기 전에 바로 넘긴다 */
+export const DRAG_COMMIT_PX = 24;
+/** 끄는 중의 세로 이동 판정: 세로로 충분히, 가로보다 더 움직였을 때만. 커버가 2개 이상이 되면 대각선이 가로 넘김 대신 여기서 확정될 수 있어 비율(|dy| > |dx|*1.5 등)을 다시 볼 것 */
+export function dragCommit(dx: number, dy: number, threshold = DRAG_COMMIT_PX): 'up' | 'down' | null {
+  if (Math.abs(dy) < threshold || Math.abs(dy) <= Math.abs(dx)) return null;
+  return dy < 0 ? 'up' : 'down';
 }
