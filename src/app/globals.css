@@ -317,7 +317,7 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 
 /* 커버 화면(홈 첫 화면) — 넓은 화면: 왼쪽 커버(사진 비율) + 오른쪽 바탕색·큰 로고 / 세로 화면: 위 커버 + 아래 로고.
    커버 안은 작품 내용이라 커버마다 정한 색(--cover-bg/--cover-ink)을 쓴다. */
-.cover-landing { position: relative; display: flex; height: 100svh; overflow: hidden; background: var(--cover-bg); color: var(--cover-ink); transition: background-color 1.2s ease, color 1.2s ease; touch-action: none; }
+.cover-landing { position: relative; display: flex; height: 100svh; overflow: hidden; background: var(--cover-bg); color: var(--cover-ink); transition: background-color 1.2s ease, color 1.2s ease; touch-action: pinch-zoom; }
 .cover-stage { position: relative; flex: none; height: 100%; aspect-ratio: var(--cover-aspect, 0.75); transition: width 1.2s ease; }
 .cover-slide { position: absolute; inset: 0; opacity: 0; transform: scale(1.03); transition: opacity 1.2s ease, transform 1.6s ease; }
 .cover-slide[data-active] { opacity: 1; transform: none; }
