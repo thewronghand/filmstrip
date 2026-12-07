@@ -2,6 +2,7 @@
 
 import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { CoverWordmark } from '@/components/CoverWordmark';
 import type { CoverAssets } from '@/covers/assets';
 import type { CoverEntry } from '@/covers/types';
 import { classifySwipe, dragCommit, easeOutQuart, settleTarget, stepCover } from '@/lib/cover-nav';
@@ -225,7 +226,7 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
       })}
     </div>
     <div className="cover-side">
-      <div className="cover-logo"><Emblem /><span className="cover-wordmark">filmstrip.</span></div>
+      <div className="cover-logo"><Emblem /><CoverWordmark /></div>
       {count > 1 && <div className="cover-controls">
         <div className="cover-pager">
           <button type="button" className="cover-button" aria-label="이전 커버" onClick={() => go(-1)}><ChevronLeftIcon aria-hidden="true" /></button>
