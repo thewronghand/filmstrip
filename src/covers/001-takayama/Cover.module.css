@@ -1,7 +1,7 @@
 /* 001 takayama — 사진 전체 위에 카드 하나. 카드 윗부분은 뚫린 창(사진이 그대로 비침)이라 신호등을 액자처럼 잡고,
    아랫부분에 글. 단위는 대지 폭 기준 cqw(대지 높이 ≈ 150.6cqw). */
-/* 글: 라틴은 Newsreader(세리프), 한자는 Shippori Mincho(명조). 둘 다 패키지 글꼴을 직접 서빙 */
-.root { position: absolute; inset: 0; font-family: 'Newsreader Variable', 'Shippori Mincho', serif; }
+/* 글: 라틴은 Newsreader(세리프), 한자는 Shippori Mincho(명조). 둘 다 쓰는 글자만 남긴 서브셋(@/covers/fonts) */
+.root { position: absolute; inset: 0; font-family: var(--font-cover-serif), var(--font-cover-mincho), serif; }
 /* 전역 p 글꼴 지정을 덮어 대지 글꼴을 물려받게 한다 */
 .root * { font-family: inherit; }
 /* 작은 글자(라벨·설명·메타)는 산세리프가 작은 크기에서 더 또렷하다 — 세리프는 큰 글자에만 */
@@ -17,12 +17,12 @@
 .hexes span { flex: none; width: 3.8cqw; text-align: center; font-size: 0.85cqw; white-space: nowrap; color: #4a463f; }
 .typeName { margin: 0; font-size: 3.2cqw; font-weight: 600; letter-spacing: -0.01em; line-height: 1; }
 .typeNote { margin: 0.8cqw 0 0; font-size: 1.3cqw; color: #4a463f; }
-.typeKanji { font-family: 'Shippori Mincho', serif; font-weight: 800; }
+.typeKanji { font-family: var(--font-cover-mincho), serif; font-weight: 800; }
 
 .card { position: absolute; left: 25.7%; width: 59.6%; top: 39.5%; height: 51.2%; display: flex; flex-direction: column; filter: drop-shadow(0 0.8cqw 2.4cqw #0004); }
 /* 창: 테두리만 카드색, 가운데는 투명(사진이 그대로 비침) */
 .window { position: relative; flex: none; height: 32cqw; border: 2.6cqw solid #f7f5ef; border-bottom-width: 0; box-shadow: inset 0 0 0 0.25cqw #0000001f; }
-.kanji { position: absolute; right: 4.2cqw; bottom: 4.4cqw; font-family: 'Shippori Mincho', serif; font-size: 7.4cqw; font-weight: 800; line-height: 1; letter-spacing: 0.06em; color: #f7f5ef; text-shadow: 0 0.2cqw 1.6cqw #0007; }
+.kanji { position: absolute; right: 4.2cqw; bottom: 4.4cqw; font-family: var(--font-cover-mincho), serif; font-size: 7.4cqw; font-weight: 800; line-height: 1; letter-spacing: 0.06em; color: #f7f5ef; text-shadow: 0 0.2cqw 1.6cqw #0007; }
 .text { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 2.4cqw 3.4cqw 2cqw; background: #f7f5ef; color: #2a2622; }
 .kicker { margin: 0; font-size: 1.45cqw; font-weight: 600; letter-spacing: 0.08em; color: #da2406; }
 .title { margin: 0.2cqw 0 0; font-size: 7.4cqw; font-weight: 500; line-height: 1; letter-spacing: -0.02em; color: #2a2622; }

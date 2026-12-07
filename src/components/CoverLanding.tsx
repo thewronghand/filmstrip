@@ -4,12 +4,12 @@ import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { CoverAssets } from '@/covers/assets';
 import type { CoverEntry } from '@/covers/types';
-import { classifySwipe, easeInOutCubic, settleTarget, stepCover } from '@/lib/cover-nav';
+import { classifySwipe, dragCommit, easeOutQuart, settleTarget, stepCover } from '@/lib/cover-nav';
 
 /** 자동 전환 간격 */
 const AUTO_MS = 7000;
 /** 커버 → 격자 이동 시간 */
-const SCROLL_MS = 800;
+const SCROLL_MS = 700;
 /** 이동이 끝난 뒤 트랙패드 관성 휠을 무시하는 시간 */
 const SETTLE_LOCK_MS = 350;
 
@@ -70,7 +70,7 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
     const began = performance.now();
     const frame = (now: number) => {
       const t = (now - began) / SCROLL_MS;
-      window.scrollTo(0, start + distance * easeInOutCubic(t));
+      window.scrollTo(0, start + distance * easeOutQuart(t));
       if (t < 1) frameId.current = requestAnimationFrame(frame);
       else { animating.current = false; lockUntil.current = performance.now() + SETTLE_LOCK_MS; }
     };
@@ -136,8 +136,15 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
       setTouching(true);
     }
     function onMove(event: TouchEvent) {
-      // 커버 위에서는 페이지가 손가락을 따라 끌려가지 않게 한다(판정은 손을 뗄 때)
-      if (start && event.touches.length === 1 && event.cancelable) event.preventDefault();
+      if (!start || event.touches.length !== 1) return;
+      // 커버 위에서는 페이지가 손가락을 따라 끌려가지 않게 한다
+      if (event.cancelable) event.preventDefault();
+      // 세로로 조금만 끌어도 손을 떼기 전에 바로 넘긴다(가로 넘김은 손을 뗄 때 판정)
+      const touch = event.touches[0];
+      const commit = dragCommit(touch.clientX - start.x, touch.clientY - start.y);
+      if (!commit) return;
+      start = null;
+      scrollToY(commit === 'up' ? gridTop() : 0);
     }
     function onEnd(event: TouchEvent) {
       setTouching(false);

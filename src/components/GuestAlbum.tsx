@@ -45,9 +45,10 @@ function GuestTile({ item, url, failed = false, onView, onImageError, onImageLoa
   }
   return <>
     {glowPhase !== 'off' && <PhotoGlow id={item.id} glow={item.glow} placeholder={item.placeholder} width={item.thumbnail_width} height={item.thumbnail_height} fading={glowPhase === 'fading'} onFaded={glowFaded} failed={failed} />}
-    {/* img는 주소마다 유지한다 — 받아진 img가 같은 요소 그대로 pending → 보임으로 바뀌어야 걷힘 전환이 걸린다 */}
-    {visibleUrl && <img key={visibleUrl} className={`album-image${instant ? ' album-image-no-transition' : ''}`} src={visibleUrl} alt="" width={item.thumbnail_width} height={item.thumbnail_height} />}
-    {pendingUrl && <img key={pendingUrl} className={`album-image album-image-pending${visibleUrl ? ' album-image-no-transition' : ''}`} src={pendingUrl} alt="" width={item.thumbnail_width} height={item.thumbnail_height} {...imageLoadHandlers((image, cached) => reveal(image, cached), onImageError)} />}
+    {/* img는 주소마다 유지한다 — 받아진 img가 같은 요소 그대로 pending → 보임으로 바뀌어야 걷힘 전환이 걸린다.
+        격자는 커버 아래라 지연 로딩(미리 받기 링크가 안 붙어 첫 화면 커버 사진과 대역폭을 다투지 않는다) */}
+    {visibleUrl && <img key={visibleUrl} loading="lazy" className={`album-image${instant ? ' album-image-no-transition' : ''}`} src={visibleUrl} alt="" width={item.thumbnail_width} height={item.thumbnail_height} />}
+    {pendingUrl && <img key={pendingUrl} loading="lazy" className={`album-image album-image-pending${visibleUrl ? ' album-image-no-transition' : ''}`} src={pendingUrl} alt="" width={item.thumbnail_width} height={item.thumbnail_height} {...imageLoadHandlers((image, cached) => reveal(image, cached), onImageError)} />}
     <button type="button" className="album-view" aria-label={`앨범 사진 보기: ${publicPhotoLabel(item)}`} onClick={onView} />
   </>;
 }

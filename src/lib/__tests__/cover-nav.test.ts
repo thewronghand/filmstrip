@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifySwipe, easeInOutCubic, settleTarget, stepCover } from '@/lib/cover-nav';
+import { classifySwipe, dragCommit, easeOutQuart, settleTarget, stepCover } from '@/lib/cover-nav';
 
 describe('stepCover', () => {
   it('끝에서 처음으로, 처음에서 끝으로 돈다', () => {
@@ -32,11 +32,25 @@ describe('settleTarget', () => {
   });
 });
 
-describe('easeInOutCubic', () => {
-  it('0과 1에서 끝점, 범위 밖은 자른다', () => {
-    expect(easeInOutCubic(0)).toBe(0);
-    expect(easeInOutCubic(1)).toBe(1);
-    expect(easeInOutCubic(0.5)).toBeCloseTo(0.5);
-    expect(easeInOutCubic(2)).toBe(1);
+describe('easeOutQuart', () => {
+  it('starts fast and ends at 1, clamped', () => {
+    expect(easeOutQuart(0)).toBe(0);
+    expect(easeOutQuart(1)).toBe(1);
+    expect(easeOutQuart(0.1)).toBeGreaterThan(0.3);
+    expect(easeOutQuart(0.5)).toBeCloseTo(0.9375);
+    expect(easeOutQuart(2)).toBe(1);
+    expect(easeOutQuart(-1)).toBe(0);
+  });
+});
+
+describe('dragCommit', () => {
+  it('commits a mostly vertical drag past the threshold', () => {
+    expect(dragCommit(0, -24)).toBe('up');
+    expect(dragCommit(5, 30)).toBe('down');
+  });
+  it('waits for short or sideways drags', () => {
+    expect(dragCommit(0, -23)).toBeNull();
+    expect(dragCommit(40, -30)).toBeNull();
+    expect(dragCommit(30, 30)).toBeNull();
   });
 });
