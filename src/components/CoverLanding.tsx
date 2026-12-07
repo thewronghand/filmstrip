@@ -1,0 +1,218 @@
+'use client';
+
+import { ArrowDownIcon, ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import type { CoverEntry } from '@/covers/types';
+import { classifySwipe, easeInOutCubic, settleTarget, stepCover } from '@/lib/cover-nav';
+
+/** 자동 전환 간격 */
+const AUTO_MS = 7000;
+/** 커버 → 격자 이동 시간 */
+const SCROLL_MS = 800;
+/** 이동이 끝난 뒤 트랙패드 관성 휠을 무시하는 시간 */
+const SETTLE_LOCK_MS = 350;
+
+function Emblem() {
+  // public/filmstrip-logo.svg와 같은 세 막대(흰 바탕 없이 글자색으로)
+  return <svg className="cover-emblem" viewBox="0 0 152 152" aria-hidden="true">
+    <path d="M0 0H152V34C152 39.5228 147.523 44 142 44H0V0Z" fill="currentColor" />
+    <path d="M0 54H101V88C101 93.5228 96.5229 98 91 98H0V54Z" fill="currentColor" />
+    <path d="M0 108H50V142C50 147.523 45.5228 152 40 152H0V108Z" fill="currentColor" />
+  </svg>;
+}
+
+/**
+ * 홈 첫 화면의 커버(작품) 캐러셀. 넓은 화면은 왼쪽 3:4 커버 + 오른쪽 바탕색·큰 로고, 세로 화면은 위 커버 + 아래 로고.
+ * 커버에서 아래로 한 번(휠·스와이프·키) 움직이면 바로 아래 격자 맨 위로 부드럽게 이동하고, 격자 맨 위에서 위로 움직이면 돌아온다.
+ */
+export function CoverLanding({ covers }: { covers: CoverEntry[] }) {
+  const root = useRef<HTMLElement>(null);
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [visible, setVisible] = useState(true);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [timerKey, setTimerKey] = useState(0);
+  const animating = useRef(false);
+  const lockUntil = useRef(0);
+  const count = covers.length;
+  const current = covers[Math.min(index, count - 1)];
+
+  const go = useCallback((step: number) => {
+    setIndex((value) => stepCover(value, count, step));
+    setTimerKey((value) => value + 1);
+  }, [count]);
+
+  const gridTop = useCallback(() => {
+    const element = root.current;
+    return element ? element.offsetTop + element.offsetHeight : 0;
+  }, []);
+
+  const scrollToY = useCallback((target: number) => {
+    const start = window.scrollY;
+    const distance = target - start;
+    if (Math.abs(distance) < 1) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { window.scrollTo(0, target); return; }
+    animating.current = true;
+    const began = performance.now();
+    const frame = (now: number) => {
+      const t = (now - began) / SCROLL_MS;
+      window.scrollTo(0, start + distance * easeInOutCubic(t));
+      if (t < 1) requestAnimationFrame(frame);
+      else { animating.current = false; lockUntil.current = performance.now() + SETTLE_LOCK_MS; }
+    };
+    requestAnimationFrame(frame);
+  }, []);
+
+  // 커버 구역이 화면에 보일 때만 자동 전환
+  useEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.intersectionRatio > 0.5), { threshold: [0, 0.5, 1] });
+    observer.observe(element);
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncMotion = () => setReducedMotion(motion.matches);
+    syncMotion();
+    motion.addEventListener('change', syncMotion);
+    return () => { observer.disconnect(); motion.removeEventListener('change', syncMotion); };
+  }, []);
+
+  useEffect(() => {
+    if (count < 2 || paused || !visible || reducedMotion) return;
+    const timer = window.setTimeout(() => { if (document.visibilityState === 'visible') go(1); else setTimerKey((value) => value + 1); }, AUTO_MS);
+    return () => window.clearTimeout(timer);
+  }, [count, paused, visible, reducedMotion, timerKey, go]);
+
+  // 주소가 #album이면 격자에서 시작
+  useEffect(() => {
+    if (window.location.hash === '#album') window.scrollTo(0, gridTop());
+  }, [gridTop]);
+
+  // 휠: 커버 구역(격자 맨 위 포함)에서는 한 번 움직임 = 한 화면 이동
+  useEffect(() => {
+    function onWheel(event: WheelEvent) {
+      if (event.ctrlKey || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return;
+      if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
+      const top = gridTop();
+      const y = window.scrollY;
+      const inCover = y < top - 1;
+      const atGridTop = Math.abs(y - top) <= 1;
+      const now = performance.now();
+      // 이동 중·직후의 관성 휠은 끝날 때까지 삼킨다(이어지는 동안 잠금 연장) — 격자에 닿자마자 더 내려가지 않게
+      if (animating.current || now < lockUntil.current) {
+        if (inCover || atGridTop) { event.preventDefault(); lockUntil.current = Math.max(lockUntil.current, now + 200); }
+        return;
+      }
+      if (!inCover && !(atGridTop && event.deltaY < 0)) return;
+      event.preventDefault();
+      if (Math.abs(event.deltaY) < 2) return;
+      scrollToY(event.deltaY > 0 ? top : 0);
+    }
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => window.removeEventListener('wheel', onWheel);
+  }, [gridTop, scrollToY]);
+
+  // 터치: 커버 위 세로 스와이프는 격자로, 가로 스와이프는 커버 넘김
+  useEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    let start: { x: number; y: number } | null = null;
+    function onStart(event: TouchEvent) {
+      if (event.touches.length !== 1) { start = null; return; }
+      start = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+      setPaused(true);
+    }
+    function onMove(event: TouchEvent) {
+      // 커버 위에서는 페이지가 손가락을 따라 끌려가지 않게 한다(판정은 손을 뗄 때)
+      if (start && event.cancelable) event.preventDefault();
+    }
+    function onEnd(event: TouchEvent) {
+      setPaused(false);
+      if (!start) return;
+      const touch = event.changedTouches[0];
+      const swipe = classifySwipe(touch.clientX - start.x, touch.clientY - start.y);
+      start = null;
+      if (swipe === 'up') scrollToY(gridTop());
+      else if (swipe === 'down') scrollToY(0);
+      else if (swipe === 'left') go(1);
+      else if (swipe === 'right') go(-1);
+    }
+    element.addEventListener('touchstart', onStart, { passive: true });
+    element.addEventListener('touchmove', onMove, { passive: false });
+    element.addEventListener('touchend', onEnd);
+    element.addEventListener('touchcancel', onEnd);
+    return () => {
+      element.removeEventListener('touchstart', onStart);
+      element.removeEventListener('touchmove', onMove);
+      element.removeEventListener('touchend', onEnd);
+      element.removeEventListener('touchcancel', onEnd);
+    };
+  }, [gridTop, scrollToY, go]);
+
+  // 격자 맨 위에서 손가락으로 끌어 올리다 중간에 멈추면(또는 스크롤바로 끌다 놓으면) 가던 방향 끝으로 붙인다
+  useEffect(() => {
+    let lastY = window.scrollY;
+    let direction: 'down' | 'up' = 'down';
+    let timer = 0;
+    function onScroll() {
+      const y = window.scrollY;
+      if (y !== lastY) direction = y > lastY ? 'down' : 'up';
+      lastY = y;
+      window.clearTimeout(timer);
+      if (animating.current) return;
+      timer = window.setTimeout(() => {
+        if (animating.current) return;
+        const target = settleTarget(window.scrollY, gridTop(), direction);
+        if (target !== null) scrollToY(target);
+      }, 140);
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => { window.removeEventListener('scroll', onScroll); window.clearTimeout(timer); };
+  }, [gridTop, scrollToY]);
+
+  // 키보드: 커버 구역에서 ↓·PageDown·Space는 격자로, ←·→는 커버 넘김
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      const element = event.target instanceof Element ? event.target : null;
+      if (element?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
+      // 버튼·링크 위 Space는 그 버튼을 누르는 것
+      if (event.key === ' ' && element?.closest('button, a')) return;
+      const top = gridTop();
+      const y = window.scrollY;
+      if (y < top - 1) {
+        if (event.key === 'ArrowDown' || event.key === 'PageDown' || (event.key === ' ' && !event.shiftKey)) { event.preventDefault(); scrollToY(top); }
+        else if (event.key === 'ArrowRight' && count > 1) { event.preventDefault(); go(1); }
+        else if (event.key === 'ArrowLeft' && count > 1) { event.preventDefault(); go(-1); }
+      } else if (Math.abs(y - top) <= 1 && (event.key === 'ArrowUp' || event.key === 'PageUp')) {
+        event.preventDefault(); scrollToY(0);
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [gridTop, scrollToY, go, count]);
+
+  if (!current) return null;
+  const style = { '--cover-bg': current.bg, '--cover-ink': current.ink } as CSSProperties;
+  return <section ref={root} className="cover-landing" style={style} aria-roledescription="carousel" aria-label="커버">
+    <div className="cover-stage" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
+      {covers.map((cover, position) => {
+        const active = position === index;
+        const Art = cover.Art;
+        return <div key={cover.id} className="cover-slide" data-active={active || undefined} role="group" aria-roledescription="slide" aria-label={`${position + 1} / ${count} ${cover.label}`} aria-hidden={!active} inert={!active}>
+          <div className="cover-art"><Art active={active} priority={position === 0} /></div>
+        </div>;
+      })}
+    </div>
+    <div className="cover-side">
+      <div className="cover-logo"><Emblem /><span className="cover-wordmark">filmstrip.</span></div>
+      <div className="cover-controls">
+        {count > 1 && <div className="cover-pager">
+          <button type="button" className="cover-button" aria-label="이전 커버" onClick={() => go(-1)}><ChevronLeftIcon aria-hidden="true" /></button>
+          <span className="cover-count" aria-live="polite">{String(index + 1).padStart(2, '0')} / {String(count).padStart(2, '0')}</span>
+          <button type="button" className="cover-button" aria-label="다음 커버" onClick={() => go(1)}><ChevronRightIcon aria-hidden="true" /></button>
+        </div>}
+        <button type="button" className="cover-button cover-to-album" onClick={() => scrollToY(gridTop())}>앨범<ArrowDownIcon aria-hidden="true" /></button>
+      </div>
+    </div>
+  </section>;
+}

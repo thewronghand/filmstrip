@@ -25,6 +25,9 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type DragEvent, type RefObject } from 'react';
 import { ActionButton } from '@/components/ActionButton';
 import { AlbumGrid, albumSaveChange, type AlbumGridChange } from '@/components/AlbumGrid';
+import { CoverLanding } from '@/components/CoverLanding';
+import { COVERS } from '@/covers';
+import type { CoverEntry } from '@/covers/types';
 import { AlbumLoadingPreview, type AlbumPlaceholder } from '@/components/AlbumLoadingPreview';
 import { FloatingField } from '@/components/FloatingField';
 import { GuestAlbum } from '@/components/GuestAlbum';
@@ -524,6 +527,7 @@ export function HomeClient({ initial, initialView }: { initial: HomeInitial; ini
   const [guestInitial] = useState(initial.mode === 'guest' ? initial.album : null);
   const [ownerInitial] = useState(initial.mode === 'owner' ? initial.album : null);
   const [demo, setDemo] = useState<{ component: ComponentType<{ count: number }>; count: number } | null>(null);
+  const [covers, setCovers] = useState<CoverEntry[]>(COVERS);
 
   useEffect(() => {
     if (process.env.NODE_ENV !== 'production') {
@@ -531,6 +535,8 @@ export function HomeClient({ initial, initialView }: { initial: HomeInitial; ini
       if (Number.isInteger(count) && count > 0) {
         void import('@/components/MosaicDemo').then(({ default: component }) => setDemo({ component, count: Math.min(count, 100) }));
       }
+      // 커버 화면 틀 확인용 시험 커버(사진 없음)
+      if (new URLSearchParams(window.location.search).has('coverDemo')) void import('@/covers/demo').then(({ DEMO_COVERS }) => setCovers(DEMO_COVERS));
     }
   }, []);
 
@@ -556,7 +562,14 @@ export function HomeClient({ initial, initialView }: { initial: HomeInitial; ini
   }
 
   if (demo) { const Demo = demo.component; return <Demo count={demo.count} />; }
-  if (authenticated) return <Editor initialAlbum={ownerInitial} initialView={initialView} onSignOut={() => { clearLogoCache(); setAuthenticated(false); setAuthMessage(''); }} />;
-  // 비로그인(또는 허용되지 않은 계정)은 공개 사진만 보는 게스트 앨범
-  return <GuestAlbum onSignIn={signIn} authMessage={authMessage} initial={guestInitial} />;
+  // 커버가 있으면 첫 화면은 커버, 한 번 스크롤하면 바로 아래 격자(게스트·소유자 같은 커버)
+  return <>
+    {covers.length > 0 && <CoverLanding covers={covers} />}
+    <div id="album">
+      {authenticated
+        ? <Editor initialAlbum={ownerInitial} initialView={initialView} onSignOut={() => { clearLogoCache(); setAuthenticated(false); setAuthMessage(''); }} />
+        // 비로그인(또는 허용되지 않은 계정)은 공개 사진만 보는 게스트 앨범
+        : <GuestAlbum onSignIn={signIn} authMessage={authMessage} initial={guestInitial} />}
+    </div>
+  </>;
 }
