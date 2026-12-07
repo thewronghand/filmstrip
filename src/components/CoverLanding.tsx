@@ -34,22 +34,23 @@ function modalOpen() {
 export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets: CoverAssets }) {
   const root = useRef<HTMLElement>(null);
   const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
+  // 멈춤 이유를 따로 둔다 — 마우스가 나가도 키보드 포커스가 안에 있으면 계속 멈춤
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [touching, setTouching] = useState(false);
+  const paused = hovered || focused || touching;
   const [visible, setVisible] = useState(true);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [timerKey, setTimerKey] = useState(0);
-  const [announce, setAnnounce] = useState(false);
   const animating = useRef(false);
   const frameId = useRef(0);
   const lockUntil = useRef(0);
   const count = covers.length;
   const current = covers[Math.min(index, count - 1)];
 
-  // 손으로 넘긴 것만 스크린리더가 읽게 한다(자동 전환은 7초마다 읽히지 않게)
-  const go = useCallback((step: number, manual = true) => {
+  const go = useCallback((step: number) => {
     setIndex((value) => stepCover(value, count, step));
     setTimerKey((value) => value + 1);
-    setAnnounce(manual);
   }, [count]);
 
   const gridTop = useCallback(() => {
@@ -91,7 +92,7 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
 
   useEffect(() => {
     if (count < 2 || paused || !visible || reducedMotion) return;
-    const timer = window.setTimeout(() => { if (document.visibilityState === 'visible') go(1, false); else setTimerKey((value) => value + 1); }, AUTO_MS);
+    const timer = window.setTimeout(() => { if (document.visibilityState === 'visible') go(1); else setTimerKey((value) => value + 1); }, AUTO_MS);
     return () => window.clearTimeout(timer);
   }, [count, paused, visible, reducedMotion, timerKey, go]);
 
@@ -132,14 +133,14 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
     function onStart(event: TouchEvent) {
       if (event.touches.length !== 1) { start = null; return; }
       start = { x: event.touches[0].clientX, y: event.touches[0].clientY };
-      setPaused(true);
+      setTouching(true);
     }
     function onMove(event: TouchEvent) {
       // 커버 위에서는 페이지가 손가락을 따라 끌려가지 않게 한다(판정은 손을 뗄 때)
       if (start && event.touches.length === 1 && event.cancelable) event.preventDefault();
     }
     function onEnd(event: TouchEvent) {
-      setPaused(false);
+      setTouching(false);
       if (!start) return;
       const touch = event.changedTouches[0];
       const swipe = classifySwipe(touch.clientX - start.x, touch.clientY - start.y);
@@ -206,8 +207,8 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
 
   if (!current) return null;
   const style = { '--cover-bg': current.bg, '--cover-ink': current.ink, '--cover-aspect': current.aspect } as CSSProperties;
-  return <section ref={root} className="cover-landing" style={style} aria-roledescription="carousel" aria-label="커버" onFocus={() => setPaused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setPaused(false); }}>
-    <div className="cover-stage" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
+  return <section ref={root} className="cover-landing" style={style} aria-roledescription="carousel" aria-label="커버" onFocus={() => setFocused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
+    <div className="cover-stage" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       {covers.map((cover, position) => {
         const active = position === index;
         const Art = cover.Art;
@@ -221,7 +222,7 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
       {count > 1 && <div className="cover-controls">
         <div className="cover-pager">
           <button type="button" className="cover-button" aria-label="이전 커버" onClick={() => go(-1)}><ChevronLeftIcon aria-hidden="true" /></button>
-          <span className="cover-count" aria-live={announce ? 'polite' : 'off'}>{String(index + 1).padStart(2, '0')} / {String(count).padStart(2, '0')}</span>
+          <span className="cover-count" aria-live={paused ? 'polite' : 'off'}>{String(index + 1).padStart(2, '0')} / {String(count).padStart(2, '0')}</span>
           <button type="button" className="cover-button" aria-label="다음 커버" onClick={() => go(1)}><ChevronRightIcon aria-hidden="true" /></button>
         </div>
       </div>}
