@@ -332,13 +332,11 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .cover-button svg { width: 18px; height: 18px; }
 .cover-button:hover { border-color: currentColor; }
 .cover-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-/* 세로로 긴 화면(폰): 커버가 폭을 채우고 아래 남는 곳에 로고 */
+/* 세로로 긴 화면(폰): 커버만. 로고·조작 없이 쓸어서 넘긴다(위로 격자, 좌우로 다음 커버). 높이는 커버만큼 — 아래로 격자가 살짝 보인다 */
 @media (max-aspect-ratio: 1 / 1) {
-  .cover-landing { flex-direction: column; }
-  .cover-stage { width: min(100%, calc(100svh * var(--cover-aspect, 0.75) * 0.8)); height: auto; margin: 0 auto; }
-  .cover-side { flex: 1; justify-content: space-evenly; padding: 12px 0; }
-  .cover-logo { font-size: 13cqw; }
-  .cover-controls { position: static; gap: 4px; }
+  .cover-landing { height: auto; }
+  .cover-stage { width: min(100%, calc(100svh * var(--cover-aspect, 0.75))); height: auto; margin: 0 auto; }
+  .cover-side { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cover-landing, .cover-slide { transition-duration: 0.01s; }

@@ -3,6 +3,8 @@
 import { CloudIcon } from '@heroicons/react/24/outline';
 import Image from 'next/image';
 import { useState } from 'react';
+import '@fontsource-variable/newsreader/opsz.css';
+import '@fontsource/shippori-mincho/japanese-800.css';
 import { MINOLTA_LOGO_KEY, type CoverAssets } from '@/covers/assets';
 import photo from './photo.jpg';
 import styles from './Cover.module.css';
@@ -27,8 +29,8 @@ export function TakayamaCover({ priority, assets }: { active: boolean; priority:
       </div>
       <div>
         <p className={styles.label}>TYPOGRAPHY</p>
-        <p className={styles.typeName}>Pretendard</p>
-        <p className={styles.typeNote}>Aa Bb Cc 0123</p>
+        <p className={styles.typeName}>Newsreader</p>
+        <p className={styles.typeNote}>Shippori Mincho <span lang="ja" className={styles.typeKanji}>高山</span></p>
       </div>
     </div>
     <div className={styles.card}>
@@ -36,6 +38,7 @@ export function TakayamaCover({ priority, assets }: { active: boolean; priority:
       <div className={styles.text}>
         <p className={styles.kicker} lang="ja">歩車分離式 · HIDA-TAKAYAMA</p>
         <p className={styles.title}>takayama</p>
+        <p className={styles.blurb}>A former castle town in the mountains of Hida, Gifu. Dark-timbered merchant houses from the Edo period still line the old Sanmachi streets, where sake breweries hang cedar balls above their doors. By early November the maples on the surrounding hills have turned.</p>
         <div className={styles.weather}>
           <CloudIcon className={styles.cloud} aria-hidden="true" />
           <p className={styles.temp}>12<span>°C</span></p>

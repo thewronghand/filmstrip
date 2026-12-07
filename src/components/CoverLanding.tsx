@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowDownIcon, ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
+import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { CoverAssets } from '@/covers/assets';
 import type { CoverEntry } from '@/covers/types';
@@ -206,14 +206,13 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
     </div>
     <div className="cover-side">
       <div className="cover-logo"><Emblem /><span className="cover-wordmark">filmstrip.</span></div>
-      <div className="cover-controls">
-        {count > 1 && <div className="cover-pager">
+      {count > 1 && <div className="cover-controls">
+        <div className="cover-pager">
           <button type="button" className="cover-button" aria-label="이전 커버" onClick={() => go(-1)}><ChevronLeftIcon aria-hidden="true" /></button>
           <span className="cover-count" aria-live="polite">{String(index + 1).padStart(2, '0')} / {String(count).padStart(2, '0')}</span>
           <button type="button" className="cover-button" aria-label="다음 커버" onClick={() => go(1)}><ChevronRightIcon aria-hidden="true" /></button>
-        </div>}
-        <button type="button" className="cover-button cover-to-album" onClick={() => scrollToY(gridTop())}>앨범<ArrowDownIcon aria-hidden="true" /></button>
-      </div>
+        </div>
+      </div>}
     </div>
   </section>;
 }
