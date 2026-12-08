@@ -16,7 +16,7 @@
 
 .text { position: absolute; left: 26cqw; top: 99cqw; text-shadow: 0 0 1.6cqw #000c; }
 .title { margin: 0; font-family: var(--font-cover-serif), serif; font-size: 6.6cqw; font-weight: 500; line-height: 1; letter-spacing: -0.01em; }
-/* 그날의 한 줄 — 사진 오른쪽 날짜 각인('95 11 7)을 흉내 낸다: 굵은 획에 글자는 각인 숫자보다 조금 작게,
+/* 그날의 한 줄 — 사진 오른쪽 날짜 각인('95 11 7. 문구 연도는 실제 촬영일 '26)을 흉내 낸다: 굵은 획에 글자는 각인 숫자보다 조금 작게,
    화면에 그려진 각인과 나란히 보며 맞춘 주황에, 둘레는 빨간 주황으로 번진다 */
 .mood { margin: 2cqw 0 0; font-family: var(--font-cover-segment), monospace; font-size: 2.6cqw; font-weight: 700; line-height: 1.1; letter-spacing: 0.04em; word-spacing: 0.5em; white-space: nowrap; color: #ffa85b; text-shadow: 0 0 0.12cqw #ff7a2a, 0 0 0.45cqw #d0480a, 0 0 1.2cqw #a0300acc; }
 .sub { display: flex; gap: 2.4cqw; margin: 1.3cqw 0 0; font-size: 1.8cqw; font-weight: 600; letter-spacing: 0.14em; }
@@ -50,3 +50,5 @@
 .note { position: absolute; left: calc(var(--mark) - var(--descent) + 2px + 7cqw); right: 9cqw; top: 50%; transform: translateY(-50%); color: #2a2622; }
 .noteLabel { margin: 0; font-family: var(--font-family-body); font-size: clamp(11px, 1.5cqw, 14px); font-weight: 700; letter-spacing: 0.14em; color: #8a5a2e; }
 .noteText { margin: 0.5em 0 0; font-family: var(--font-cover-serif), serif; color: #2a2622; font-size: clamp(24px, 5.4cqw, 52px); font-weight: 400; line-height: 1.15; letter-spacing: -0.01em; text-wrap: pretty; }
+/* 정사각형에 가까운 화면에선 글자 로고가 오른쪽 면 대부분을 차지해 문구 칸이 좁아지므로 문구를 뺀다 */
+@media (max-aspect-ratio: 5 / 4) { .note { display: none; } }
