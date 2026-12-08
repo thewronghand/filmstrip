@@ -14,10 +14,10 @@ const PALETTE = ['#da2406', '#a5603b', '#9c8747', '#273716', '#e3e7e9'];
  * 001 — 다카야마 빨간불. Minolta Capios 140 / Kodak Ultramax 400, 2026.11.09 촬영.
  * 날씨: Open-Meteo 과거 기상(재분석 모델, 36.146N 137.252E) 2026-11-09 — 흐림, 오전·오후 한때 이슬비, 최저 5.4° 최고 12.6°, 강수 0.6mm.
  */
-export function TakayamaCover({ priority, assets }: { active: boolean; priority: boolean; assets: CoverAssets }) {
+export function TakayamaCover({ active, priority, assets }: { active: boolean; priority: boolean; assets: CoverAssets }) {
   const logo = assets[MINOLTA_LOGO_KEY];
   const [logoFailed, setLogoFailed] = useState(false);
-  return <div className={styles.root}>
+  return <div className={styles.root} data-on={active || undefined}>
     <Image src={photo} alt="단풍 든 숲 앞 빨간 신호등과 歩車分離式 표지" fill preload={priority} fetchPriority={priority ? 'high' : 'auto'} placeholder="blur" sizes="(max-aspect-ratio: 1/1) 100vw, 67vh" className={styles.photo} />
     <div className={styles.board} aria-hidden="true">
       <div>

@@ -11,14 +11,15 @@ import styles from './Cover.module.css';
 const PALETTE = ['#d2eae4', '#91bfb4', '#d4aab6', '#c4793f'];
 
 /** 002 — 미라이 타워(옛 나고야 TV탑. 1954 완공, 180m, 사카에. 2021.5 중부전력 명명권으로 지금 이름, 2022.12 탑 최초 국가 중요문화재). Minolta Capios 140 / Kodak Ultramax 400, 2026.11.07 촬영. */
-export function NagoyaCover({ priority, assets }: { active: boolean; priority: boolean; assets: CoverAssets }) {
+export function NagoyaCover({ active, priority, assets }: { active: boolean; priority: boolean; assets: CoverAssets }) {
   const logo = assets[MINOLTA_LOGO_KEY];
   const [logoFailed, setLogoFailed] = useState(false);
   const sizes = '(max-aspect-ratio: 1/1) 100vw, 67vh';
-  return <div className={styles.root}>
+  return <div className={styles.root} data-on={active || undefined}>
     <Image src={photo} alt="밤하늘 아래 민트색 조명이 켜진 미라이 타워(옛 나고야 TV탑)" fill preload={priority} fetchPriority={priority ? 'high' : 'auto'} placeholder="blur" sizes={sizes} className={styles.photo} />
     <p className={styles.day}><b>NAGOYA, NIGHT TWO</b> —<br />MORNING SET · NAGOYA CASTLE · RAMEN AJISAI · BIKE TO SHICHIRI NO WATASHI · BOOKOFF · MISEN</p>
-    <div className={styles.frame} aria-hidden="true" />
+    {/* 프레임은 변 네 개 — 등장할 때 위→오른쪽→아래→왼쪽 순으로 선을 그어 나간다 */}
+    <div className={styles.frame} aria-hidden="true"><span /><span /><span /><span /></div>
     {/* 배경을 뺀 탑 윗부분 — 프레임 위에 올려 프레임이 탑 뒤로 지나가게 한다 */}
     <Image src={tower} alt="" aria-hidden="true" fill sizes={sizes} className={styles.tower} />
     <div className={styles.text}>

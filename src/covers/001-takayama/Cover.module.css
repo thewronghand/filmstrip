@@ -38,6 +38,12 @@
 .logoText { font-size: 1.6cqw; font-weight: 800; letter-spacing: 0.12em; color: #2a2622; }
 .date { margin-left: auto; font-variant-numeric: tabular-nums; }
 
+/* 등장(이 커버가 지금 커버가 될 때마다): 카드가 아래에서 부드럽게 떠오르고, 하늘 쪽 표기가 뒤따른다. 오른쪽 큰 로고는 그 뒤(globals.css) */
+.root[data-on] .card { animation: card-in 1.1s cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.1s); }
+.root[data-on] .board { animation: board-in 0.9s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.45s); }
+@keyframes card-in { from { opacity: 0; transform: translateY(4cqw) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes board-in { from { opacity: 0; transform: translateY(1.5cqw); } to { opacity: 1; transform: none; } }
+
 /* 폰 폭(대지 480px 이하)에서는 작은 글자를 읽을 수 있게 키운다 */
 @container (max-width: 480px) {
   .kicker, .label, .typeNote { font-size: 2.1cqw; }

@@ -7,8 +7,8 @@ import type { CoverAssets } from '@/covers/assets';
 import type { CoverEntry } from '@/covers/types';
 import { classifySwipe, dragCommit, easeOutQuart, isModalOpen, settleTarget, stepCover } from '@/lib/cover-nav';
 
-/** 자동 전환 간격 */
-const AUTO_MS = 7000;
+/** 자동 전환 간격 — 커버마다 등장 연출(최대 약 6.5초)이 끝나고 조금 머문 뒤 넘어간다 */
+const AUTO_MS = 10000;
 /** 커버 → 격자 이동 시간 */
 const SCROLL_MS = 700;
 /** 이동이 끝난 뒤 트랙패드 관성 휠을 무시하는 시간 */
@@ -33,7 +33,9 @@ function modalOpen() {
  */
 export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets: CoverAssets }) {
   const root = useRef<HTMLElement>(null);
-  const [index, setIndex] = useState(0);
+  // 지금 커버, 방금 떠난 커버(없으면 -1), 넘긴 방향(1 = 다음, -1 = 이전) — 가로 슬라이드 방향을 정한다
+  const [nav, setNav] = useState({ index: 0, leaving: -1, dir: 1 });
+  const index = nav.index;
   // 멈춤 이유를 따로 둔다 — 마우스가 나가도 키보드 포커스가 안에 있으면 계속 멈춤
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -49,7 +51,10 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
   const current = covers[Math.min(index, count - 1)];
 
   const go = useCallback((step: number) => {
-    setIndex((value) => stepCover(value, count, step));
+    setNav((value) => {
+      const next = stepCover(value.index, count, step);
+      return next === value.index ? value : { index: next, leaving: value.index, dir: step < 0 ? -1 : 1 };
+    });
     setTimerKey((value) => value + 1);
   }, [count]);
 
@@ -213,13 +218,13 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
   }, [gridTop, scrollToY, go, count]);
 
   if (!current) return null;
-  const style = { '--cover-bg': current.bg, '--cover-ink': current.ink, '--cover-aspect': current.aspect } as CSSProperties;
-  return <section ref={root} className="cover-landing" style={style} aria-roledescription="carousel" aria-label="커버" onFocus={() => setFocused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
+  const style = { '--cover-bg': current.bg, '--cover-ink': current.ink, '--cover-aspect': current.aspect, '--cover-dir': nav.dir } as CSSProperties;
+  return <section ref={root} className="cover-landing" data-moved={nav.leaving >= 0 || undefined} style={style} aria-roledescription="carousel" aria-label="커버" onFocus={() => setFocused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
     <div className="cover-stage" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
       {covers.map((cover, position) => {
         const active = position === index;
         const Art = cover.Art;
-        return <div key={cover.id} className="cover-slide" data-active={active || undefined} role="group" aria-roledescription="slide" aria-label={`${position + 1} / ${count} ${cover.label}`} aria-hidden={!active} inert={!active}>
+        return <div key={cover.id} className="cover-slide" data-active={active || undefined} data-leaving={position === nav.leaving || undefined} role="group" aria-roledescription="slide" aria-label={`${position + 1} / ${count} ${cover.label}`} aria-hidden={!active} inert={!active}>
           <div className="cover-art"><Art active={active} priority={position === 0} assets={assets} /></div>
         </div>;
       })}
@@ -229,7 +234,7 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
       <div className="cover-side-layer" data-active={!current.Side || undefined} aria-hidden={Boolean(current.Side)}><div className="cover-logo"><Emblem /><CoverWordmark /></div></div>
       {covers.map((cover, position) => {
         const Side = cover.Side;
-        return Side && <div key={cover.id} className="cover-side-layer" data-active={position === index || undefined} aria-hidden={position !== index}><Side /></div>;
+        return Side && <div key={cover.id} className="cover-side-layer" data-active={position === index || undefined} aria-hidden={position !== index}><Side active={position === index} /></div>;
       })}
       {count > 1 && <div className="cover-controls">
         <div className="cover-pager">

@@ -9,7 +9,13 @@
 .day { position: absolute; left: 4.4cqw; top: 5cqw; margin: 0; writing-mode: vertical-rl; font-size: 1.6cqw; font-weight: 600; letter-spacing: 0.16em; line-height: 1.9; white-space: nowrap; text-shadow: 0 0 1.2cqw #000c; }
 .day b { font-weight: 800; }
 
-.frame { position: absolute; left: 26cqw; width: 52cqw; top: 23.5cqw; height: 71cqw; border: 2cqw solid #fcfcfc; }
+.frame { position: absolute; left: 26cqw; width: 52cqw; top: 23.5cqw; height: 71cqw; }
+/* 변 네 개(굵기 2cqw): 위·오른쪽·아래·왼쪽 순. 늘어나는 기준점을 선 긋는 방향의 시작점에 둔다 */
+.frame span { position: absolute; background: #fcfcfc; }
+.frame span:nth-child(1) { left: 0; top: 0; width: 100%; height: 2cqw; transform-origin: left center; }
+.frame span:nth-child(2) { right: 0; top: 0; width: 2cqw; height: 100%; transform-origin: center top; }
+.frame span:nth-child(3) { right: 0; bottom: 0; width: 100%; height: 2cqw; transform-origin: right center; }
+.frame span:nth-child(4) { left: 0; bottom: 0; width: 2cqw; height: 100%; transform-origin: center bottom; }
 /* 사진 → 프레임 → 탑 윗부분(배경을 뺀 사진, tower.webp) 순으로 겹쳐 프레임이 탑 뒤로 지나가게 한다.
    tower.webp는 사진과 같은 크기라 같은 자리에 그대로 포개진다 */
 .tower { object-fit: cover; pointer-events: none; }
@@ -32,6 +38,33 @@
 .logo { display: block; height: 1.7cqw; width: auto; filter: invert(1); }
 .logoText { font-size: 1.5cqw; font-weight: 800; letter-spacing: 0.12em; }
 
+/* 등장(이 커버가 지금 커버가 될 때마다, 넘겨 온 경우엔 슬라이드가 멈출 즈음부터): 프레임을 선으로 그은 뒤 글·점·아래 선이 차례로 나타난다.
+   오른쪽 면의 'filmstrip.'과 슬로건은 이것들이 다 나온 뒤(.side 쪽). 시각은 모두 --cover-enter-delay 기준 */
+.root[data-on] .frame span { animation: 0.38s cubic-bezier(0.5, 0, 0.3, 1) both; }
+.root[data-on] .frame span:nth-child(1) { animation-name: edge-x; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.1s); }
+.root[data-on] .frame span:nth-child(2) { animation-name: edge-y; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.48s); }
+.root[data-on] .frame span:nth-child(3) { animation-name: edge-x; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.86s); }
+.root[data-on] .frame span:nth-child(4) { animation-name: edge-y; animation-delay: calc(var(--cover-enter-delay, 0s) + 1.24s); }
+.root[data-on] .day { animation: rise-in 0.9s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.4s); }
+.root[data-on] .title { animation: rise-in 0.8s cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 1.55s); }
+/* 세그먼트 글씨: 전광판 불이 들어오듯 깜빡이다 켜진다 */
+.root[data-on] .mood { animation: led-on 0.6s linear both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2s); }
+.root[data-on] .sub span { animation: rise-in 0.6s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2.45s); }
+.root[data-on] .sub span:nth-child(2) { animation-delay: calc(var(--cover-enter-delay, 0s) + 2.6s); }
+.root[data-on] .palette span { animation: dot-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2.75s); }
+.root[data-on] .palette span:nth-child(2) { animation-delay: calc(var(--cover-enter-delay, 0s) + 2.83s); }
+.root[data-on] .palette span:nth-child(3) { animation-delay: calc(var(--cover-enter-delay, 0s) + 2.91s); }
+.root[data-on] .palette span:nth-child(4) { animation-delay: calc(var(--cover-enter-delay, 0s) + 2.99s); }
+.root[data-on] .foot::before { transform-origin: left center; animation: edge-x 0.7s cubic-bezier(0.5, 0, 0.3, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.3s); }
+.root[data-on] .foot::after { transform-origin: right center; animation: edge-x 0.9s cubic-bezier(0.5, 0, 0.3, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.3s); }
+.root[data-on] .foot > * { animation: fade-in 0.6s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.9s); }
+@keyframes edge-x { from { transform: scaleX(0); } to { transform: none; } }
+@keyframes edge-y { from { transform: scaleY(0); } to { transform: none; } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(1.2cqw); } to { opacity: 1; transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dot-pop { from { opacity: 0; transform: scale(0); } to { opacity: 1; transform: none; } }
+@keyframes led-on { 0% { opacity: 0; } 12% { opacity: 0.9; } 22% { opacity: 0.1; } 40% { opacity: 1; } 52% { opacity: 0.35; } 64%, 100% { opacity: 1; } }
+
 /* 폰 폭(대지 480px 이하)에서는 작은 글자를 읽을 수 있게 키운다 */
 @container (max-width: 480px) {
   .sub { font-size: 2.2cqw; }
@@ -52,3 +85,13 @@
 .noteText { margin: 0.5em 0 0; font-family: var(--font-cover-serif), serif; color: #2a2622; font-size: clamp(24px, 5.4cqw, 52px); font-weight: 400; line-height: 1.15; letter-spacing: -0.01em; text-wrap: pretty; }
 /* 정사각형에 가까운 화면에선 글자 로고가 오른쪽 면 대부분을 차지해 문구 칸이 좁아지므로 문구를 뺀다 */
 @media (max-aspect-ratio: 5 / 4) { .note { display: none; } }
+
+/* 오른쪽 면 등장: 커버 안 요소가 다 나온 뒤 'filmstrip.'이 한 글자씩(돌려 세웠으니 위에서 아래로), 이어서 라벨, 슬로건은 타자기처럼 한 글자씩 찍히고 끝에 커서가 깜빡인다 */
+.caret { display: inline-block; width: 0.06em; height: 0.9em; margin-left: 0.06em; vertical-align: -0.08em; background: currentColor; opacity: 0; }
+.side[data-on] .mark path { animation: glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay, 0s) + 3.25s + var(--glyph) * 0.09s); }
+.side[data-on] .noteLabel { animation: fade-in 0.5s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 4.3s); }
+.side[data-on] .typed { animation: glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay, 0s) + 4.7s + var(--char) * 0.05s); }
+.side[data-on] .caret { animation: caret-blink 1s steps(1) infinite; animation-delay: calc(var(--cover-enter-delay, 0s) + 4.7s + var(--char) * 0.05s); }
+@keyframes glyph-on { from { opacity: 0; } to { opacity: 1; } }
+@keyframes caret-blink { 0% { opacity: 1; } 50% { opacity: 0; } }
+

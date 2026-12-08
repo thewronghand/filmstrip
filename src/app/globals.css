@@ -318,9 +318,17 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 /* 커버 화면(홈 첫 화면) — 넓은 화면: 왼쪽 커버(사진 비율) + 오른쪽 바탕색·큰 로고 / 세로 화면: 커버만.
    커버 안은 작품 내용이라 커버마다 정한 색(--cover-bg/--cover-ink)을 쓴다. */
 .cover-landing { position: relative; display: flex; height: 100svh; overflow: hidden; background: var(--cover-bg); color: var(--cover-ink); transition: background-color 1.2s ease, color 1.2s ease; touch-action: pinch-zoom; }
-.cover-stage { position: relative; flex: none; height: 100%; aspect-ratio: var(--cover-aspect, 0.75); transition: width 1.2s ease; }
-.cover-slide { position: absolute; inset: 0; opacity: 0; transform: scale(1.03); transition: opacity 1.2s ease, transform 1.6s ease; }
-.cover-slide[data-active] { opacity: 1; transform: none; }
+.cover-stage { position: relative; flex: none; height: 100%; aspect-ratio: var(--cover-aspect, 0.75); overflow: hidden; transition: width 1.2s ease; }
+/* 커버 넘김: 가로 슬라이드. 스프링(감쇠 0.7, 약 5% 넘쳤다 돌아옴)이라 멈출 때 살짝 덜컹한다. --cover-dir: 1 = 다음(오른쪽에서 들어옴), -1 = 이전.
+   첫 화면(아직 안 넘김)에서는 움직이지 않고, 넘긴 뒤에는 커버 안 등장 연출이 슬라이드가 거의 멈춘 뒤 시작한다(--cover-enter-delay). */
+.cover-landing { --cover-spring: linear(0, 0.037, 0.128, 0.249, 0.381, 0.512, 0.632, 0.738, 0.826, 0.897, 0.951, 0.991, 1.018, 1.034, 1.043, 1.046, 1.045, 1.041, 1.035, 1.029, 1.023, 1.018, 1.013, 1.008, 1.005, 1.003, 1.001, 0.999, 0.998, 0.998, 0.998, 0.998, 0.998, 0.998, 0.999, 0.999, 1); --cover-enter-delay: 0s; }
+.cover-landing[data-moved] { --cover-enter-delay: 0.55s; }
+.cover-slide { position: absolute; inset: 0; visibility: hidden; }
+.cover-slide[data-active], .cover-slide[data-leaving] { visibility: visible; }
+.cover-landing[data-moved] .cover-slide[data-active] { animation: cover-slide-in 1s var(--cover-spring) both; }
+.cover-landing[data-moved] .cover-slide[data-leaving] { animation: cover-slide-out 1s var(--cover-spring) both; }
+@keyframes cover-slide-in { from { transform: translateX(calc(var(--cover-dir, 1) * 100%)); } to { transform: none; } }
+@keyframes cover-slide-out { from { transform: none; } to { transform: translateX(calc(var(--cover-dir, 1) * -100%)); } }
 .cover-art { position: absolute; inset: 0; overflow: hidden; container-type: inline-size; }
 .cover-side { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; container-type: inline-size; }
 .cover-side-layer { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 1.2s ease; pointer-events: none; }
@@ -328,6 +336,14 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .cover-logo { display: flex; align-items: center; gap: 4cqw; font-size: 11cqw; }
 .cover-emblem { width: 0.82em; height: 0.82em; flex: none; }
 .cover-wordmark { width: calc(1em * 8045 / 2048); height: 1em; flex: none; }
+/* 공통 큰 로고 등장(오른쪽 면이 따로 없는 커버): 커버 카드가 뜬 뒤 막대 셋이 위에서부터 왼쪽→오른쪽으로 늘어나고, 'filmstrip.'이 타자 치듯 한 글자씩 */
+.cover-side-layer[data-active] .cover-emblem path { transform-box: fill-box; transform-origin: left center; animation: cover-bar-grow 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.cover-side-layer[data-active] .cover-emblem path:nth-child(1) { animation-delay: calc(var(--cover-enter-delay) + 0.9s); }
+.cover-side-layer[data-active] .cover-emblem path:nth-child(2) { animation-delay: calc(var(--cover-enter-delay) + 1.05s); }
+.cover-side-layer[data-active] .cover-emblem path:nth-child(3) { animation-delay: calc(var(--cover-enter-delay) + 1.2s); }
+.cover-side-layer[data-active] .cover-wordmark path { animation: cover-glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay) + 1.7s + var(--glyph) * 0.08s); }
+@keyframes cover-bar-grow { from { transform: scaleX(0); } to { transform: none; } }
+@keyframes cover-glyph-on { from { opacity: 0; } to { opacity: 1; } }
 .cover-controls { position: absolute; left: 0; right: 0; bottom: 32px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .cover-pager { display: flex; align-items: center; gap: 12px; }
 .cover-count { min-width: 5.5em; text-align: center; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
@@ -343,4 +359,6 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 }
 @media (prefers-reduced-motion: reduce) {
   .cover-landing, .cover-slide, .cover-side-layer { transition-duration: 0.01s; }
+  /* 슬라이드·등장 연출을 모두 끈다(요소의 기본 상태가 다 보이는 상태라 바로 완성된 모습) */
+  .cover-landing *, .cover-landing *::before, .cover-landing *::after { animation: none !important; }
 }
