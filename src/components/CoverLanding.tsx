@@ -7,7 +7,7 @@ import type { CoverAssets } from '@/covers/assets';
 import type { CoverEntry } from '@/covers/types';
 import { classifySwipe, dragCommit, easeOutQuart, isModalOpen, settleTarget, stepCover } from '@/lib/cover-nav';
 
-/** 자동 전환 간격 — 커버마다 등장 연출(최대 약 8초)이 끝나고 충분히 머문 뒤 넘어간다(사용자 결정 15초, 2026-12-08) */
+/** 자동 전환 간격 — 커버마다 등장 연출(최대 약 5.5초)이 끝나고 충분히 머문 뒤 넘어간다(사용자 결정 15초, 2026-12-08) */
 const AUTO_MS = 15000;
 /** 커버 → 격자 이동 시간 */
 const SCROLL_MS = 700;
