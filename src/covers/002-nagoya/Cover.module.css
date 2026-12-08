@@ -45,22 +45,24 @@
 .root[data-on] .frame span:nth-child(2) { animation-name: edge-y; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.48s); }
 .root[data-on] .frame span:nth-child(3) { animation-name: edge-x; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.86s); }
 .root[data-on] .frame span:nth-child(4) { animation-name: edge-y; animation-delay: calc(var(--cover-enter-delay, 0s) + 1.24s); }
-.root[data-on] .day { animation: rise-in 0.9s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.4s); }
-.root[data-on] .title { animation: rise-in 0.8s cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 1.55s); }
-/* 세그먼트 글씨: 전광판 불이 들어오듯 깜빡이다 켜진다 */
-.root[data-on] .mood { animation: led-on 0.6s linear both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2s); }
-.root[data-on] .sub span { animation: rise-in 0.6s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2.45s); }
-.root[data-on] .sub span:nth-child(2) { animation-delay: calc(var(--cover-enter-delay, 0s) + 2.6s); }
-.root[data-on] .palette span { animation: dot-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2.75s); }
-.root[data-on] .palette span:nth-child(2) { animation-delay: calc(var(--cover-enter-delay, 0s) + 2.83s); }
-.root[data-on] .palette span:nth-child(3) { animation-delay: calc(var(--cover-enter-delay, 0s) + 2.91s); }
-.root[data-on] .palette span:nth-child(4) { animation-delay: calc(var(--cover-enter-delay, 0s) + 2.99s); }
+.root[data-on] .palette span { animation: dot-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 3.45s); }
+.root[data-on] .palette span:nth-child(2) { animation-delay: calc(var(--cover-enter-delay, 0s) + 3.53s); }
+.root[data-on] .palette span:nth-child(3) { animation-delay: calc(var(--cover-enter-delay, 0s) + 3.61s); }
+.root[data-on] .palette span:nth-child(4) { animation-delay: calc(var(--cover-enter-delay, 0s) + 3.69s); }
 .root[data-on] .foot::before { transform-origin: left center; animation: edge-x 0.7s cubic-bezier(0.5, 0, 0.3, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.3s); }
 .root[data-on] .foot::after { transform-origin: right center; animation: edge-x 0.9s cubic-bezier(0.5, 0, 0.3, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.3s); }
-.root[data-on] .foot > * { animation: fade-in 0.6s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.9s); }
+.root[data-on] .logo, .root[data-on] .logoText { animation: fade-in 0.4s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.8s); }
+/* 글자: 한 글자씩 찍힌다. 시작 시각(--type-start)·간격(--type-step)은 줄마다 */
+.day { --type-start: 0.4s; --type-step: 0.014s; }
+.foot { --type-start: 0.95s; --type-step: 0.02s; }
+.title { --type-start: 1.55s; --type-step: 0.06s; }
+.mood { --type-start: 2.15s; --type-step: 0.035s; }
+.sub { --type-start: 2.7s; --type-step: 0.018s; }
+.root[data-on] .typed { animation: glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay, 0s) + var(--type-start) + var(--char) * var(--type-step)); }
+/* 세그먼트 글씨는 글자마다 전광판 불이 들어오듯 깜빡이다 켜진다 */
+.root[data-on] .mood .typed { animation: led-on 0.45s linear both; animation-delay: calc(var(--cover-enter-delay, 0s) + var(--type-start) + var(--char) * var(--type-step)); }
 @keyframes edge-x { from { transform: scaleX(0); } to { transform: none; } }
 @keyframes edge-y { from { transform: scaleY(0); } to { transform: none; } }
-@keyframes rise-in { from { opacity: 0; transform: translateY(1.2cqw); } to { opacity: 1; transform: none; } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes dot-pop { from { opacity: 0; transform: scale(0); } to { opacity: 1; transform: none; } }
 @keyframes led-on { 0% { opacity: 0; } 12% { opacity: 0.9; } 22% { opacity: 0.1; } 40% { opacity: 1; } 52% { opacity: 0.35; } 64%, 100% { opacity: 1; } }
@@ -86,12 +88,13 @@
 /* 정사각형에 가까운 화면에선 글자 로고가 오른쪽 면 대부분을 차지해 문구 칸이 좁아지므로 문구를 뺀다 */
 @media (max-aspect-ratio: 5 / 4) { .note { display: none; } }
 
-/* 오른쪽 면 등장: 커버 안 요소가 다 나온 뒤 'filmstrip.'이 한 글자씩(돌려 세웠으니 위에서 아래로), 이어서 라벨, 슬로건은 타자기처럼 한 글자씩 찍히고 끝에 커서가 깜빡인다 */
+/* 오른쪽 면 등장: 커버 안 요소가 다 나온 뒤 'filmstrip.'이 한 글자씩(돌려 세웠으니 위에서 아래로), 이어서 라벨과 슬로건이 타자기처럼 한 글자씩 찍히고 끝에 커서가 깜빡인다 */
 .caret { display: inline-block; width: 0.06em; height: 0.9em; margin-left: 0.06em; vertical-align: -0.08em; background: currentColor; opacity: 0; }
-.side[data-on] .mark path { animation: glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay, 0s) + 3.25s + var(--glyph) * 0.09s); }
-.side[data-on] .noteLabel { animation: fade-in 0.5s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 4.3s); }
-.side[data-on] .typed { animation: glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay, 0s) + 4.7s + var(--char) * 0.05s); }
-.side[data-on] .caret { animation: caret-blink 1s steps(1) infinite; animation-delay: calc(var(--cover-enter-delay, 0s) + 4.7s + var(--char) * 0.05s); }
+.side[data-on] .mark path { animation: glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay, 0s) + 3.95s + var(--glyph) * 0.09s); }
+.noteLabel { --type-start: 4.95s; --type-step: 0.022s; }
+.noteText { --type-start: 5.55s; --type-step: 0.045s; }
+.side[data-on] .typed { animation: glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay, 0s) + var(--type-start) + var(--char) * var(--type-step)); }
+.side[data-on] .caret { animation: caret-blink 1s steps(1) infinite; animation-delay: calc(var(--cover-enter-delay, 0s) + var(--type-start) + var(--char) * var(--type-step)); }
 @keyframes glyph-on { from { opacity: 0; } to { opacity: 1; } }
 @keyframes caret-blink { 0% { opacity: 1; } 50% { opacity: 0; } }
 
