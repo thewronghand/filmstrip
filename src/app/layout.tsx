@@ -7,7 +7,7 @@ import './globals.css';
 import '@/covers/fonts.css';
 
 // 첫 화면 커버 글꼴은 CSS를 다 읽기 전에 받기 시작한다(사진과 같은 순간에 출발). 경로는 @/covers/fonts.css의 src와 함께 바꾼다
-const COVER_FONTS = ['/fonts/cover/newsreader-opsz-basic.woff2', '/fonts/cover/shippori-mincho-800-takayama.woff2'];
+const COVER_FONTS = ['/fonts/cover/newsreader-opsz-basic.woff2', '/fonts/cover/shippori-mincho-800-takayama.woff2', '/fonts/cover/dseg14-classic-bold-0.46.woff2'];
 
 export const metadata: Metadata = {
   title: 'filmstrip',

@@ -14,4 +14,6 @@ export interface CoverEntry {
   aspect: number;
   /** 대지(aspect 비율) 안에 그려지는 작품. 대지에 container-type이 걸려 있어 cqw 단위를 쓸 수 있다 */
   Art: ComponentType<{ active: boolean; priority: boolean; assets: CoverAssets }>;
+  /** 넓은 화면 오른쪽 면을 이 커버만의 작품으로 채울 때(없으면 공통 큰 로고). 오른쪽 면에도 container-type이 걸려 있다 */
+  Side?: ComponentType;
 }

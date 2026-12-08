@@ -226,7 +226,12 @@ export function CoverLanding({ covers, assets }: { covers: CoverEntry[]; assets:
       })}
     </div>
     <div className="cover-side">
-      <div className="cover-logo"><Emblem /><CoverWordmark /></div>
+      {/* 오른쪽 면: 공통 큰 로고 한 장 + 자기 오른쪽 면이 있는 커버마다 한 장씩, 커버와 함께 엇갈려 바뀐다 */}
+      <div className="cover-side-layer" data-active={!current.Side || undefined} aria-hidden={Boolean(current.Side)}><div className="cover-logo"><Emblem /><CoverWordmark /></div></div>
+      {covers.map((cover, position) => {
+        const Side = cover.Side;
+        return Side && <div key={cover.id} className="cover-side-layer" data-active={position === index || undefined} aria-hidden={position !== index}><Side /></div>;
+      })}
       {count > 1 && <div className="cover-controls">
         <div className="cover-pager">
           <button type="button" className="cover-button" aria-label="이전 커버" onClick={() => go(-1)}><ChevronLeftIcon aria-hidden="true" /></button>
