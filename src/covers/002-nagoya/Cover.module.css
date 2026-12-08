@@ -38,27 +38,27 @@
 .logo { display: block; height: 1.7cqw; width: auto; filter: invert(1); }
 .logoText { font-size: 1.5cqw; font-weight: 800; letter-spacing: 0.12em; }
 
-/* 등장(이 커버가 지금 커버가 될 때마다, 넘겨 온 경우엔 슬라이드가 멈출 즈음부터): 프레임 선을 혼자 다 그은 뒤 아래 선과 글자 줄들이 거의 동시에 나오고, 색 점이 뒤따른다.
+/* 등장(이 커버가 지금 커버가 될 때마다, 넘겨 온 경우엔 슬라이드가 멈출 즈음부터): 프레임 선을 혼자 다 그은 뒤 잠깐 쉬고, 아래 선과 글자 줄들(오른쪽 면 포함)이 거의 동시에 나오고, 색 점이 뒤따른다.
    오른쪽 면의 'filmstrip.'과 슬로건은 이것들이 다 나온 뒤(.side 쪽). 시각은 모두 --cover-enter-delay 기준 */
 /* 이름 없는 animation 줄임형은 배포 빌드 압축에서 기본값으로 바뀌어 버리므로(2026-12-08 운영에서 선이 안 그어짐) 낱개 속성으로 쓴다 */
-.root[data-on] .frame span { animation-duration: 0.38s; animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); animation-fill-mode: both; }
+.root[data-on] .frame span { animation-duration: 0.5s; animation-timing-function: cubic-bezier(0.5, 0, 0.3, 1); animation-fill-mode: both; }
 .root[data-on] .frame span:nth-child(1) { animation-name: edge-x; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.1s); }
-.root[data-on] .frame span:nth-child(2) { animation-name: edge-y; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.48s); }
-.root[data-on] .frame span:nth-child(3) { animation-name: edge-x; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.86s); }
-.root[data-on] .frame span:nth-child(4) { animation-name: edge-y; animation-delay: calc(var(--cover-enter-delay, 0s) + 1.24s); }
-.root[data-on] .palette span { animation: dot-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2.9s); }
-.root[data-on] .palette span:nth-child(2) { animation-delay: calc(var(--cover-enter-delay, 0s) + 2.98s); }
-.root[data-on] .palette span:nth-child(3) { animation-delay: calc(var(--cover-enter-delay, 0s) + 3.06s); }
-.root[data-on] .palette span:nth-child(4) { animation-delay: calc(var(--cover-enter-delay, 0s) + 3.14s); }
-.root[data-on] .foot::before { transform-origin: left center; animation: edge-x 0.7s cubic-bezier(0.5, 0, 0.3, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 1.95s); }
-.root[data-on] .foot::after { transform-origin: right center; animation: edge-x 0.9s cubic-bezier(0.5, 0, 0.3, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 1.95s); }
-.root[data-on] .logo, .root[data-on] .logoText { animation: fade-in 0.4s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2.2s); }
+.root[data-on] .frame span:nth-child(2) { animation-name: edge-y; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.6s); }
+.root[data-on] .frame span:nth-child(3) { animation-name: edge-x; animation-delay: calc(var(--cover-enter-delay, 0s) + 1.1s); }
+.root[data-on] .frame span:nth-child(4) { animation-name: edge-y; animation-delay: calc(var(--cover-enter-delay, 0s) + 1.6s); }
+.root[data-on] .palette span { animation: dot-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 3.2s); }
+.root[data-on] .palette span:nth-child(2) { animation-delay: calc(var(--cover-enter-delay, 0s) + 3.28s); }
+.root[data-on] .palette span:nth-child(3) { animation-delay: calc(var(--cover-enter-delay, 0s) + 3.36s); }
+.root[data-on] .palette span:nth-child(4) { animation-delay: calc(var(--cover-enter-delay, 0s) + 3.44s); }
+.root[data-on] .foot::before { transform-origin: left center; animation: edge-x 0.7s cubic-bezier(0.5, 0, 0.3, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2.4s); }
+.root[data-on] .foot::after { transform-origin: right center; animation: edge-x 0.9s cubic-bezier(0.5, 0, 0.3, 1) both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2.4s); }
+.root[data-on] .logo, .root[data-on] .logoText { animation: fade-in 0.4s ease-out both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2.65s); }
 /* 글자: 한 글자씩 찍힌다. 프레임 선 긋기가 혼자 끝난 뒤, 줄마다 거의 동시에(0.08초씩만 엇갈려) 시작한다 — 시작 시각(--type-start)·간격(--type-step)은 줄마다 */
-.title { --type-start: 1.95s; --type-step: 0.06s; }
-.mood { --type-start: 2.03s; --type-step: 0.035s; }
-.sub { --type-start: 2.11s; --type-step: 0.025s; }
-.day { --type-start: 2.19s; --type-step: 0.012s; }
-.foot { --type-start: 2.27s; --type-step: 0.02s; }
+.title { --type-start: 2.4s; --type-step: 0.06s; }
+.mood { --type-start: 2.48s; --type-step: 0.035s; }
+.sub { --type-start: 2.56s; --type-step: 0.025s; }
+.day { --type-start: 2.64s; --type-step: 0.012s; }
+.foot { --type-start: 2.72s; --type-step: 0.02s; }
 .root[data-on] .typed { animation: glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay, 0s) + var(--type-start) + var(--char) * var(--type-step)); }
 /* 세그먼트 글씨는 글자마다 전광판 불이 들어오듯 깜빡이다 켜진다 */
 .root[data-on] .mood .typed { animation: led-on 0.45s linear both; animation-delay: calc(var(--cover-enter-delay, 0s) + var(--type-start) + var(--char) * var(--type-step)); }
@@ -89,11 +89,11 @@
 /* 정사각형에 가까운 화면에선 글자 로고가 오른쪽 면 대부분을 차지해 문구 칸이 좁아지므로 문구를 뺀다 */
 @media (max-aspect-ratio: 5 / 4) { .note { display: none; } }
 
-/* 오른쪽 면 등장: 커버 안 요소가 다 나온 뒤 'filmstrip.'이 한 글자씩(돌려 세웠으니 위에서 아래로), 이어서 라벨과 슬로건이 타자기처럼 한 글자씩 찍히고 끝에 커서가 깜빡인다 */
+/* 오른쪽 면 등장: 커버 안 글자들과 거의 동시에(0.08초씩만 엇갈려) 'filmstrip.'이 한 글자씩(돌려 세웠으니 위에서 아래로), 라벨과 슬로건이 타자기처럼 한 글자씩 찍히고 끝에 커서가 깜빡인다 */
 .caret { display: inline-block; width: 0.06em; height: 0.9em; margin-left: 0.06em; vertical-align: -0.08em; background: currentColor; opacity: 0; }
-.side[data-on] .mark path { animation: glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay, 0s) + 3.65s + var(--glyph) * 0.09s); }
-.noteLabel { --type-start: 4.65s; --type-step: 0.022s; }
-.noteText { --type-start: 4.73s; --type-step: 0.045s; }
+.side[data-on] .mark path { animation: glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay, 0s) + 2.8s + var(--glyph) * 0.09s); }
+.noteLabel { --type-start: 2.88s; --type-step: 0.022s; }
+.noteText { --type-start: 2.96s; --type-step: 0.045s; }
 .side[data-on] .typed { animation: glyph-on 0.01s both; animation-delay: calc(var(--cover-enter-delay, 0s) + var(--type-start) + var(--char) * var(--type-step)); }
 .side[data-on] .caret { animation: caret-blink 1s steps(1) infinite; animation-delay: calc(var(--cover-enter-delay, 0s) + var(--type-start) + var(--char) * var(--type-step)); }
 @keyframes glyph-on { from { opacity: 0; } to { opacity: 1; } }
