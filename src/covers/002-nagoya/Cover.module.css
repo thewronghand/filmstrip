@@ -1,0 +1,54 @@
+/* 002 nagoya — 사진 전체 위에 굵은 선 프레임 하나로 탑 윗부분을 잡고, 그 아래 글 두 줄과 사진에서 뽑은 색 점.
+   왼쪽 위 그날 일정 한 줄, 맨 아래 양 끝 선. 단위는 대지 폭 기준 cqw(대지 높이 ≈ 150.8cqw). */
+.root { position: absolute; inset: 0; color: #fcfcfc; font-family: var(--font-family-body); }
+/* 전역 p 글꼴·색 지정을 덮어 대지 글꼴·색을 물려받게 한다 */
+.root * { font-family: inherit; color: inherit; }
+.photo { object-fit: cover; }
+
+/* 왼쪽 위: 그날 일정 두 줄을 가로쓰기 그대로 오른쪽으로 90° 돌려 세운다(첫 줄이 오른쪽) */
+.day { position: absolute; left: 4.4cqw; top: 5cqw; margin: 0; writing-mode: vertical-rl; font-size: 1.6cqw; font-weight: 600; letter-spacing: 0.16em; line-height: 1.9; white-space: nowrap; text-shadow: 0 0 1.2cqw #000c; }
+.day b { font-weight: 800; }
+
+.frame { position: absolute; left: 26cqw; width: 52cqw; top: 23.5cqw; height: 71cqw; border: 2cqw solid #fcfcfc; }
+/* 사진 → 프레임 → 탑 윗부분(배경을 뺀 사진, tower.webp) 순으로 겹쳐 프레임이 탑 뒤로 지나가게 한다.
+   tower.webp는 사진과 같은 크기라 같은 자리에 그대로 포개진다 */
+.tower { object-fit: cover; pointer-events: none; }
+
+.text { position: absolute; left: 26cqw; top: 99cqw; text-shadow: 0 0 1.6cqw #000c; }
+.title { margin: 0; font-family: var(--font-cover-serif), serif; font-size: 6.6cqw; font-weight: 500; line-height: 1; letter-spacing: -0.01em; }
+/* 그날의 한 줄 — 사진 오른쪽 날짜 각인('95 11 7. 문구 연도는 실제 촬영일 '26)을 흉내 낸다: 굵은 획에 글자는 각인 숫자보다 조금 작게,
+   화면에 그려진 각인과 나란히 보며 맞춘 주황에, 둘레는 빨간 주황으로 번진다 */
+.mood { margin: 2cqw 0 0; font-family: var(--font-cover-segment), monospace; font-size: 2.6cqw; font-weight: 700; line-height: 1.1; letter-spacing: 0.04em; word-spacing: 0.5em; white-space: nowrap; color: #ffa85b; text-shadow: 0 0 0.12cqw #ff7a2a, 0 0 0.45cqw #d0480a, 0 0 1.2cqw #a0300acc; }
+.sub { display: flex; gap: 2.4cqw; margin: 1.3cqw 0 0; font-size: 1.8cqw; font-weight: 600; letter-spacing: 0.14em; }
+.palette { display: flex; gap: 1.1cqw; margin-top: 2.8cqw; }
+.palette span { flex: none; width: 1.7cqw; height: 1.7cqw; border-radius: 50%; box-shadow: 0 0 0 0.2cqw #fcfcfc; }
+.palette span:nth-child(3) { margin-left: 2.2cqw; }
+
+/* 맨 아래: 선 — 카메라·필름·날짜 — 선 */
+.foot { position: absolute; left: 3.6cqw; right: 0; bottom: 5.4cqw; display: flex; align-items: center; gap: 2cqw; margin: 0; font-size: 1.6cqw; font-weight: 500; white-space: nowrap; text-shadow: 0 0 1.2cqw #000c; }
+.foot::before, .foot::after { content: ''; height: 0.7cqw; background: #fcfcfc; }
+.foot::before { flex: none; width: 18cqw; }
+.foot::after { flex: 1; }
+.logo { display: block; height: 1.7cqw; width: auto; filter: invert(1); }
+.logoText { font-size: 1.5cqw; font-weight: 800; letter-spacing: 0.12em; }
+
+/* 폰 폭(대지 480px 이하)에서는 작은 글자를 읽을 수 있게 키운다 */
+@container (max-width: 480px) {
+  .sub { font-size: 2.2cqw; }
+  .day { font-size: 1.8cqw; letter-spacing: 0.12em; }
+  .foot { font-size: 2cqw; gap: 1.4cqw; }
+  .foot::before { width: 8cqw; }
+  .logo { height: 2cqw; }
+}
+
+/* 넓은 화면 오른쪽 면 — 'filmstrip.'을 화면 높이만큼 키워 오른쪽으로 90° 돌리고, 글자 밑변(기준선)을 사진 오른쪽 끝에 붙인다.
+   글자색은 사진 오른쪽 끝 하늘색이라 사진이 글자로 이어져 보인다. 'p'의 꼬리(기준선 아래)는 사진 가장자리에서 잘려 사진 속으로 이어지는 것처럼 보인다.
+   로고 상자: 폭 100svh, 높이 100svh × 2048/8045, 기준선 아래 296/2048 (@/components/CoverWordmark) */
+/* 사진 폭이 소수점 픽셀이라 이음매에 바탕(흰색) 실선이 비치므로, 면과 글자 밑변을 사진 쪽으로 2px 겹쳐 덮는다 */
+.side { position: absolute; inset: 0 0 0 -2px; overflow: hidden; --mark: calc(100svh * 2048 / 8045); --descent: calc(100svh * 296 / 8045); }
+.mark { position: absolute; top: 0; left: calc(var(--descent) * -1); width: 100svh; height: var(--mark); transform-origin: top left; transform: translateX(var(--mark)) rotate(90deg); color: #271c14; }
+.note { position: absolute; left: calc(var(--mark) - var(--descent) + 2px + 7cqw); right: 9cqw; top: 50%; transform: translateY(-50%); color: #2a2622; }
+.noteLabel { margin: 0; font-family: var(--font-family-body); font-size: clamp(11px, 1.5cqw, 14px); font-weight: 700; letter-spacing: 0.14em; color: #8a5a2e; }
+.noteText { margin: 0.5em 0 0; font-family: var(--font-cover-serif), serif; color: #2a2622; font-size: clamp(24px, 5.4cqw, 52px); font-weight: 400; line-height: 1.15; letter-spacing: -0.01em; text-wrap: pretty; }
+/* 정사각형에 가까운 화면에선 글자 로고가 오른쪽 면 대부분을 차지해 문구 칸이 좁아지므로 문구를 뺀다 */
+@media (max-aspect-ratio: 5 / 4) { .note { display: none; } }
