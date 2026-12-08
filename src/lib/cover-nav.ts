@@ -37,3 +37,12 @@ export function dragCommit(dx: number, dy: number, threshold = DRAG_COMMIT_PX): 
   if (Math.abs(dy) < threshold || Math.abs(dy) <= Math.abs(dx)) return null;
   return dy < 0 ? 'up' : 'down';
 }
+
+/**
+ * 편집기·상세보기 같은 모달이 열려 있는지 — 열려 있으면 커버가 휠·키·스크롤을 가로채지 않는다.
+ * Astryx Dialog는 네이티브 <dialog>라 닫혀 있어도 DOM에 남고 role="alertdialog"를 달고 있다(소유자 화면의 확인 창들).
+ * 그래서 <dialog>는 open일 때만 세고, role로 찾는 건 <dialog>가 아닌 요소만 센다.
+ */
+export function isModalOpen(root: ParentNode): boolean {
+  return root.querySelector('dialog[open], :not(dialog)[role="dialog"], :not(dialog)[role="alertdialog"]') !== null;
+}

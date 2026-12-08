@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import { CoverWordmark } from '@/components/CoverWordmark';
 import type { CoverAssets } from '@/covers/assets';
 import type { CoverEntry } from '@/covers/types';
-import { classifySwipe, dragCommit, easeOutQuart, settleTarget, stepCover } from '@/lib/cover-nav';
+import { classifySwipe, dragCommit, easeOutQuart, isModalOpen, settleTarget, stepCover } from '@/lib/cover-nav';
 
 /** 자동 전환 간격 */
 const AUTO_MS = 7000;
@@ -23,9 +23,8 @@ function Emblem() {
   </svg>;
 }
 
-// 편집기·상세보기 같은 모달이 열려 있으면 페이지 이동을 가로채지 않는다(Astryx Dialog는 네이티브 <dialog>라 role이 없다)
 function modalOpen() {
-  return document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"]') !== null;
+  return isModalOpen(document);
 }
 
 /**
