@@ -1,7 +1,7 @@
 // 003 — NAGOYA 글자와 아래 세로 띠를 한 덩어리로 그린 실루엣. 사진이 이 모양 안에서만 보인다(CSS mask-image).
 // 좌표는 사진 영역 기준(폭 840 × 높이 890). 글자 높이 210, 글자 폭 125, 글자 사이 18.
-// 글자마다 바로 아래에 같은 폭의 띠가 붙는다. 글자 아래쪽이 열린 빈 곳(N의 아래 세모, A의 다리 사이, Y의 기둥 양옆)은
-// 띠에 막혀 배경색 홈이 되고, O·G는 바닥을 평평하게 해 띠와 이어진다.
+// 글자마다 바로 아래에 같은 폭의 띠가 붙는다. 글자 아래쪽이 열린 빈 곳(N의 아래 세모, A의 다리 사이)은
+// 사진으로 채워 띠와 한 덩어리가 되고(Y의 기둥 양옆만은 비워 둔다 — 채우면 M처럼 읽힌다), O·G는 바닥을 평평하게 해 띠와 이어진다. 남는 빈 곳은 위로 열린 곳과 닫힌 속뿐.
 
 export const SHAPE_W = 840;
 export const SHAPE_H = 890;
@@ -28,17 +28,17 @@ function stadium(x: number, y: number, w: number, h: number): string {
 }
 
 function letterN(dx: number): Part[] {
-  return [{ fill: 'white', d: poly([[0, 0], [T, 0], [W - T, H * 0.62], [W - T, 0], [W, 0], [W, H], [W - T, H], [T, H * 0.38], [T, H], [0, H]], dx) }];
+  // 위로 열린 세모만 남기고 아래 세모는 채운다
+  return [{ fill: 'white', d: poly([[0, 0], [T, 0], [W - T, H * 0.62], [W - T, 0], [W, 0], [W, H], [0, H]], dx) }];
 }
 
 function letterA(dx: number): Part[] {
-  // 바깥은 윗변이 납작한 사다리꼴(다리 굵기 38), 가로획은 높이 0.60~0.72. 속 세모 꼭짓점은 두 안쪽 선이 만나는 곳(u = 31/80)
+  // 바깥은 윗변이 납작한 사다리꼴(다리 굵기 38), 다리 사이(가로획 아래)는 채운다. 속 세모 꼭짓점은 두 안쪽 선이 만나는 곳(u = 31/80)
   const leftIn = (u: number) => 78 - 40 * u;
   const rightIn = (u: number) => 47 + 40 * u;
   const apex = 31 / 80;
   return [
     { fill: 'white', d: poly([[40, 0], [85, 0], [W, H], [0, H]], dx) },
-    { fill: 'black', d: poly([[leftIn(1), H], [leftIn(0.72), H * 0.72], [rightIn(0.72), H * 0.72], [rightIn(1), H]], dx) },
     { fill: 'black', d: poly([[leftIn(apex), H * apex], [rightIn(0.6), H * 0.6], [leftIn(0.6), H * 0.6]], dx) },
   ];
 }
@@ -63,6 +63,7 @@ const STEM_L = (W - 50) / 2;
 const STEM_R = STEM_L + 50;
 
 function letterY(dx: number): Part[] {
+  // 양팔 끝선은 띠 양쪽 선으로 이어지되, 기둥 양옆 빈 곳은 남긴다(채우면 Y가 M처럼 읽힌다)
   return [{ fill: 'white', d: poly([[0, 0], [T, 0], [W / 2, H * 0.38], [W - T, 0], [W, 0], [STEM_R, H * 0.6], [STEM_R, H], [STEM_L, H], [STEM_L, H * 0.6]], dx) }];
 }
 
