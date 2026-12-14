@@ -1,6 +1,6 @@
 // 003 — NAGOYA 글자와 아래 세로 띠를 한 덩어리로 그린 실루엣. 사진이 이 모양 안에서만 보인다(CSS mask-image).
 // 좌표는 사진 영역 기준(폭 840 × 높이 890). 글자 높이 210, 글자 폭 125, 글자 사이 18.
-// 글자마다 바로 아래에 같은 폭의 띠가 붙는다(Y만 기둥 폭). 글자 아래쪽이 열린 빈 곳(N의 아래 세모, A의 다리 사이)은
+// 글자마다 바로 아래에 같은 폭의 띠가 붙는다. 글자 아래쪽이 열린 빈 곳(N의 아래 세모, A의 다리 사이, Y의 기둥 양옆)은
 // 띠에 막혀 배경색 홈이 되고, O·G는 바닥을 평평하게 해 띠와 이어진다.
 
 export const SHAPE_W = 840;
@@ -66,22 +66,21 @@ function letterY(dx: number): Part[] {
   return [{ fill: 'white', d: poly([[0, 0], [T, 0], [W / 2, H * 0.38], [W - T, 0], [W, 0], [STEM_R, H * 0.6], [STEM_R, H], [STEM_L, H], [STEM_L, H * 0.6]], dx) }];
 }
 
-// 글자 · 띠 바닥(계단처럼 들쭉날쭉) · 띠 좌우(Y는 기둥 폭 — 기둥 양쪽 선이 그대로 띠로 내려간다)
-const LETTERS: Array<{ draw: (dx: number) => Part[]; bottom: number; bar?: [number, number] }> = [
+// 글자 · 띠 바닥(계단처럼 들쭉날쭉). Y도 띠는 글자 폭 — 벌린 양팔 끝선이 그대로 띠의 양쪽 선으로 내려간다
+const LETTERS: Array<{ draw: (dx: number) => Part[]; bottom: number }> = [
   { draw: letterN, bottom: 780 },
   { draw: letterA, bottom: 660 },
   { draw: letterG, bottom: 840 },
   { draw: letterO, bottom: 740 },
-  { draw: letterY, bottom: SHAPE_H, bar: [STEM_L, STEM_R] },
+  { draw: letterY, bottom: SHAPE_H },
   { draw: letterA, bottom: 800 },
 ];
 
 function parts(): Part[] {
-  return LETTERS.flatMap(({ draw, bottom, bar }, i) => {
+  return LETTERS.flatMap(({ draw, bottom }, i) => {
     const dx = i * (W + GAP);
-    const [l, r] = bar ?? [0, W];
     // 띠는 글자 바닥선(H)보다 1만큼 위에서 시작해 이음매가 벌어지지 않게 한다
-    const strip: Part = { fill: 'white', d: `M${dx + l} ${H - 1}H${dx + r}V${bottom}H${dx + l}Z` };
+    const strip: Part = { fill: 'white', d: `M${dx} ${H - 1}H${dx + W}V${bottom}H${dx}Z` };
     return [...draw(dx), strip];
   });
 }
