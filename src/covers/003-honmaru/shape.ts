@@ -1,19 +1,22 @@
 // 003 — NAGOYA 글자와 아래 세로 띠를 한 덩어리로 그린 실루엣. 사진이 이 모양 안에서만 보인다(CSS mask-image).
-// 좌표는 사진 영역 기준(폭 840 × 높이 890). 글자 높이 210, 글자 폭 125, 글자 사이 18.
-// 글자마다 바로 아래에 같은 폭의 띠가 붙는다. 글자 아래쪽이 열린 빈 곳(N의 아래 세모, A의 다리 사이)은
-// 사진으로 채워 띠와 한 덩어리가 되고(Y의 기둥 양옆만은 비워 둔다 — 채우면 M처럼 읽힌다), O·G는 바닥을 평평하게 해 띠와 이어진다. 남는 빈 곳은 위로 열린 곳과 닫힌 속뿐.
+// 좌표는 사진 영역 기준(폭 840 × 높이 890). 굵고 넓은 글자 여섯 개를 가는 틈(9.6)으로 붙여 놓고,
+// 글자 사이 틈이 그대로 띠 사이 틈으로 내려간다 — 글자 줄 아래가 가는 틈으로만 나뉜 한 덩어리가 된다.
+// Y만은 기둥 폭의 좁은 띠가 내려가고, 이웃 띠(O·A)가 Y 팔 아래까지 넓어져 틈 하나를 두고 기둥 띠와 맞닿는다.
+// 글자 아래쪽이 열린 빈 곳(N의 아래 세모, A의 다리 사이, Y의 기둥 양옆)은 배경색 홈으로 남는다.
 
 export const SHAPE_W = 840;
 export const SHAPE_H = 890;
-const W = 125;
-const H = 210;
-const GAP = 18;
-const T = 44;
+const GAP = 9.6;
+const W = (SHAPE_W - 5 * GAP) / 6;
+const H = 200;
+const T = 46;
 
 interface Part { fill: 'white' | 'black'; d: string }
 
 const poly = (pts: Array<[number, number]>, dx: number): string =>
   `M${pts.map(([x, y]) => `${x + dx} ${y}`).join('L')}Z`;
+
+const rect = (x0: number, y0: number, x1: number, y1: number): string => `M${x0} ${y0}H${x1}V${y1}H${x0}Z`;
 
 /** 위쪽만 둥근 사각형(바닥은 평평) — O·G 바깥선 */
 function archTop(x: number, y: number, w: number, h: number): string {
@@ -28,17 +31,20 @@ function stadium(x: number, y: number, w: number, h: number): string {
 }
 
 function letterN(dx: number): Part[] {
-  // 위로 열린 세모만 남기고 아래 세모는 채운다
-  return [{ fill: 'white', d: poly([[0, 0], [T, 0], [W - T, H * 0.62], [W - T, 0], [W, 0], [W, H], [0, H]], dx) }];
+  return [{ fill: 'white', d: poly([[0, 0], [T, 0], [W - T, H * 0.62], [W - T, 0], [W, 0], [W, H], [W - T, H], [T, H * 0.38], [T, H], [0, H]], dx) }];
 }
 
 function letterA(dx: number): Part[] {
-  // 바깥은 윗변이 납작한 사다리꼴(다리 굵기 38), 다리 사이(가로획 아래)는 채운다. 속 세모 꼭짓점은 두 안쪽 선이 만나는 곳(u = 31/80)
-  const leftIn = (u: number) => 78 - 40 * u;
-  const rightIn = (u: number) => 47 + 40 * u;
-  const apex = 31 / 80;
+  // 바깥은 윗변이 납작한 사다리꼴(다리 굵기 L), 가로획은 높이 0.60~0.72. 속 세모 꼭짓점은 두 안쪽 선이 만나는 곳
+  const top0 = W * 0.32;
+  const top1 = W * 0.68;
+  const L = 42;
+  const leftIn = (u: number) => top0 + L - top0 * u;
+  const rightIn = (u: number) => top1 - L + (W - top1) * u;
+  const apex = (top0 + L - (top1 - L)) / (top0 + W - top1);
   return [
-    { fill: 'white', d: poly([[40, 0], [85, 0], [W, H], [0, H]], dx) },
+    { fill: 'white', d: poly([[top0, 0], [top1, 0], [W, H], [0, H]], dx) },
+    { fill: 'black', d: poly([[leftIn(1), H], [leftIn(0.72), H * 0.72], [rightIn(0.72), H * 0.72], [rightIn(1), H]], dx) },
     { fill: 'black', d: poly([[leftIn(apex), H * apex], [rightIn(0.6), H * 0.6], [leftIn(0.6), H * 0.6]], dx) },
   ];
 }
@@ -46,7 +52,7 @@ function letterA(dx: number): Part[] {
 function letterO(dx: number): Part[] {
   return [
     { fill: 'white', d: archTop(dx, 0, W, H) },
-    { fill: 'black', d: stadium(dx + T, T * 0.9, W - 2 * T, H - 1.8 * T) },
+    { fill: 'black', d: stadium(dx + T, T * 0.85, W - 2 * T, H - 1.7 * T) },
   ];
 }
 
@@ -54,39 +60,41 @@ function letterG(dx: number): Part[] {
   return [
     ...letterO(dx),
     // 오른쪽 위를 터서 입을 만들고, 가운데에 안쪽으로 들어오는 가로획
-    { fill: 'black', d: `M${dx + W / 2} ${H * 0.3}H${dx + W + 1}V${H * 0.5}H${dx + W / 2}Z` },
-    { fill: 'white', d: `M${dx + W * 0.5} ${H * 0.5}H${dx + W}V${H * 0.5 + T * 0.85}H${dx + W * 0.5}Z` },
+    { fill: 'black', d: rect(dx + W / 2, H * 0.3, dx + W + 1, H * 0.5) },
+    { fill: 'white', d: rect(dx + W * 0.5, H * 0.5, dx + W, H * 0.5 + T * 0.8) },
   ];
 }
 
-const STEM_L = (W - 50) / 2;
-const STEM_R = STEM_L + 50;
+const STEM = 52;
+const STEM_L = (W - STEM) / 2;
+const STEM_R = STEM_L + STEM;
 
 function letterY(dx: number): Part[] {
-  // 양팔 끝선은 띠 양쪽 선으로 이어지되, 기둥 양옆 빈 곳은 남긴다(채우면 Y가 M처럼 읽힌다)
   return [{ fill: 'white', d: poly([[0, 0], [T, 0], [W / 2, H * 0.38], [W - T, 0], [W, 0], [STEM_R, H * 0.6], [STEM_R, H], [STEM_L, H], [STEM_L, H * 0.6]], dx) }];
 }
 
-// 글자 · 띠 바닥(계단처럼 들쭉날쭉). Y도 띠는 글자 폭 — 벌린 양팔 끝선이 그대로 띠의 양쪽 선으로 내려간다
-const LETTERS: Array<{ draw: (dx: number) => Part[]; bottom: number }> = [
-  { draw: letterN, bottom: 780 },
-  { draw: letterA, bottom: 660 },
-  { draw: letterG, bottom: 840 },
-  { draw: letterO, bottom: 740 },
-  { draw: letterY, bottom: SHAPE_H },
-  { draw: letterA, bottom: 800 },
+const DRAW = [letterN, letterA, letterG, letterO, letterY, letterA];
+const X = (i: number) => i * (W + GAP);
+const Y_X = X(4);
+
+// 띠: [왼쪽, 오른쪽, 바닥]. 틈은 글자 사이 틈과 같은 자리, Y 둘레만 기둥 양옆으로 옮긴다(바닥은 계단처럼 들쭉날쭉)
+const STRIPS: Array<[number, number, number]> = [
+  [X(0), X(0) + W, 780],
+  [X(1), X(1) + W, 660],
+  [X(2), X(2) + W, 840],
+  [X(3), Y_X + STEM_L - GAP, 740],
+  [Y_X + STEM_L, Y_X + STEM_R, SHAPE_H],
+  [Y_X + STEM_R + GAP, SHAPE_W, 800],
 ];
 
 function parts(): Part[] {
-  return LETTERS.flatMap(({ draw, bottom }, i) => {
-    const dx = i * (W + GAP);
-    // 띠는 글자 바닥선(H)보다 1만큼 위에서 시작해 이음매가 벌어지지 않게 한다
-    const strip: Part = { fill: 'white', d: `M${dx} ${H - 1}H${dx + W}V${bottom}H${dx}Z` };
-    return [...draw(dx), strip];
-  });
+  const letters = DRAW.flatMap((draw, i) => draw(X(i)));
+  // 띠는 글자 바닥선(H)보다 1만큼 위에서 시작해 이음매가 벌어지지 않게 한다
+  const strips = STRIPS.map(([x0, x1, bottom]): Part => ({ fill: 'white', d: rect(x0, H - 1, x1, bottom) }));
+  return [...letters, ...strips];
 }
 
-/** mask-image로 쓰는 SVG(흰 곳만 사진이 보인다)의 data URL. 칠하는 순서가 중요하다 — 검정(빈 곳)이 글자를 파내고, 띠(흰색)가 홈 아래를 막는다 */
+/** mask-image로 쓰는 SVG(흰 곳만 사진이 보인다)의 data URL. 칠하는 순서가 중요하다 — 검정(빈 곳)이 글자를 파낸 뒤 띠(흰색)를 얹는다 */
 export const SHAPE_MASK = (() => {
   const body = parts().map((p) => `<path fill="${p.fill}" d="${p.d}"/>`).join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SHAPE_W} ${SHAPE_H}" preserveAspectRatio="none"><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="${SHAPE_W}" height="${SHAPE_H}"><rect width="${SHAPE_W}" height="${SHAPE_H}" fill="black"/>${body}</mask><rect width="${SHAPE_W}" height="${SHAPE_H}" fill="white" mask="url(#m)"/></svg>`;
