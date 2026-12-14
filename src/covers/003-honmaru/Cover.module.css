@@ -13,6 +13,9 @@
 .desc span { display: block; }
 .foot { position: absolute; left: 0; right: 0; bottom: 6cqw; margin: 0; font-family: var(--font-family-body); font-size: 1.6cqw; font-weight: 500; letter-spacing: 0.14em; opacity: 0.8; }
 
+/* 폰(대지 폭 480px 이하): 촬영 정보 줄이 6px대로 작아져 못 읽으므로 키운다(002와 같은 기준) */
+@container (max-width: 480px) { .foot { font-size: 2.2cqw; letter-spacing: 0.08em; } }
+
 /* 등장: 실루엣이 위(글자)부터 아래(띠 끝)로 열리고, 글이 뒤따라 떠오른다. 낱개 속성으로 쓴다(이름 없는 animation 줄임형은 배포 빌드 압축에서 깨짐) */
 .root[data-on] .shape { animation-name: honmaru-open; animation-duration: 1.4s; animation-timing-function: cubic-bezier(0.6, 0, 0.2, 1); animation-fill-mode: both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.1s); }
 .root[data-on] .title, .root[data-on] .desc, .root[data-on] .foot { animation-name: honmaru-rise; animation-duration: 0.8s; animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1); animation-fill-mode: both; }
