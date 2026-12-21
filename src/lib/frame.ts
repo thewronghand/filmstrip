@@ -107,7 +107,8 @@ export function drawFrame(
       const height = logo.height * ratio;
       return [{ area, width, draw: (x: number) => ctx.drawImage(logo, x, centerY - height / 2, width, height) }];
     }
-    if (slot.kind === 'text') {
+    // 빈 글자는 그리지 않는 칸으로 친다(남은 로고 하나는 자기 칸 가운데)
+    if (slot.kind === 'text' && slot.text.trim()) {
       ctx.font = logoFont;
       const width = Math.min(area.width, ctx.measureText(slot.text).width);
       return [{ area, width, draw: (x: number) => {
