@@ -91,11 +91,11 @@ export function StripDesignPreview({ design, cameras, films, logos }: Props) {
         if (cancelled) return;
         const context = document.createElement('canvas').getContext('2d');
         if (!context) return;
-        setThresholds(hideThresholds((value) => { const size = previewPhotoSize(value); return measureFrameLayout(context, size.width, size.height, slots); }, MIN_RATIO, MAX_RATIO));
+        setThresholds(hideThresholds((value) => { const size = previewPhotoSize(value); return measureFrameLayout(context, size.width, size.height, slots, images); }, MIN_RATIO, MAX_RATIO));
       }).catch(() => { if (!cancelled) setThresholds([]); });
     }, 200);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [slots]);
+  }, [slots, images]);
   useEffect(() => {
     let cancelled = false;
     loadFrameFonts(slots).then(() => {

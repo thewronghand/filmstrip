@@ -177,7 +177,7 @@ function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => voi
   const logoIds = useMemo(() => logoIdsKey ? logoIdsKey.split('\n') : [], [logoIdsKey]);
   const activeLogos = useMemo<LogoImages>(() => new Map(logoIds.flatMap((id) => { const image = loadedLogos.get(id); return image ? [[id, image] as const] : []; })), [logoIds, loadedLogos]);
   const design = resolveStripDesign(overrides);
-  // 띠 구성 선택지: 내장 4종 + 내 디자인(스냅숏이 최신본과 다르면 저장된 버전·최신본 둘 다, 지워진 프리셋의 스냅숏도)
+  // 띠 구성 선택지: 내장 디자인 + 내 디자인(스냅숏이 최신본과 다르면 저장된 버전·최신본 둘 다, 지워진 프리셋의 스냅숏도)
   const designChoices = stripDesignChoices(design, myDesigns);
   // 사진별 촬영 정보 편집은 후속 작업이며, 현재 입력과 띠는 묶음 전체에 공통이다.
   const inputs: AlbumInputs = { date, cameraId, filmId, iso, aperture, shutter, photographer, overrides };

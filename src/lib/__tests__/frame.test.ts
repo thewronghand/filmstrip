@@ -111,7 +111,49 @@ describe('frame renderer', () => {
     expect(at(0)).toEqual([200, 0, 0, 255]);
     expect(at(1)).toEqual([0, 0, 200, 255]);
     expect(layout.dividers).toHaveLength(2);
+    // 로고 칸은 로고 실제 폭(정사각 로고 = 로고 높이)이고, 구분선은 로고에서 간격 하나만큼 떨어진다
+    for (const [index, region] of layout.regions.logos.entries()) {
+      expect(region.rect.width).toBeCloseTo(layout.logoHeight, 6);
+      expect(layout.dividers[index] - (region.rect.x + region.rect.width)).toBeCloseTo(layout.stripHeight * 0.2, 6);
+    }
     for (const x of layout.dividers) expect(context.getImageData(Math.round(x), centerY, 1, 1).data[0]).toBeLessThan(255);
+  });
+  it('shows camera and film logos together on a wide photo and drops the film logo first on a narrow one', async () => {
+    // 가로로 긴 워드마크 로고(4:1) — 로고 칸 최대 폭을 쓴다
+    const wordmark = createCanvas(64, 16) as unknown as HTMLCanvasElement;
+    const logos = new Map([['camera-logo', wordmark], ['film-logo', wordmark]]);
+    const slots = deriveSlots({ date: '2026-11-16', iso: '400', aperture: '', shutter: '', photographer: 'thewronghand', camera: { id: 'c', brand: 'Kyocera', model: 'Samurai', lens: '25-75mm F3.5-4.3', logoId: 'camera-logo' }, film: { id: 'f', brand: 'Kodak', name: 'Portra 400', iso: 400, logoId: 'film-logo' } }, { design: BUILTIN_STRIP_DESIGNS['dual-logo'] });
+    const render = async (width: number, height: number) => {
+      const image = await loadImage(createCanvas(width, height).toBuffer('image/png'));
+      const output = createCanvas(width, height + calculateLayout(width, height).stripHeight);
+      return drawFrame(output.getContext('2d') as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, logos, 1);
+    };
+    const wide = await render(1500, 1000);
+    expect(wide.regions.logos.filter((logo) => !logo.empty)).toHaveLength(2);
+    expect(wide.hidden).toEqual([]);
+    const narrow = await render(1000, 1500);
+    // 렌즈 다음으로 필름 로고(우선순위 3)가 빠지고 카메라 로고는 남는다
+    expect(narrow.hidden).toEqual([{ kind: 'field', slot: 'bottomRight', field: 'lens' }, { kind: 'logo', key: 'logo2' }]);
+    expect(narrow.regions.logos.filter((logo) => !logo.empty).map((logo) => logo.key)).toEqual(['logo']);
+  }, 30000);
+  it('sizes text logos to their measured width and keeps the full width for logos that have not loaded', async () => {
+    const image = await loadImage(createCanvas(3000, 1000).toBuffer('image/png'));
+    const design = BUILTIN_STRIP_DESIGNS['dual-logo'];
+    const base = { date: '', iso: '', aperture: '', shutter: '', photographer: '' };
+    const render = (slots: ReturnType<typeof deriveSlots>) => {
+      const output = createCanvas(3000, 1000 + calculateLayout(3000, 1000).stripHeight);
+      return drawFrame(output.getContext('2d') as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, new Map(), 1);
+    };
+    // 글자 로고: 짧은 글자는 좁은 칸, 구분선은 간격 하나만큼 떨어진다
+    const text = render(deriveSlots({ ...base, camera: { id: 'c', brand: 'K', model: 'M', lens: '' }, film: { id: 'f', brand: 'Kodak', name: 'N', iso: 200 } }, { design }));
+    const [short, long] = text.regions.logos;
+    expect(short.rect.width).toBeGreaterThan(0);
+    expect(short.rect.width).toBeLessThan(long.rect.width);
+    expect(long.rect.width).toBeLessThan(text.stripHeight * 1.6);
+    expect(text.dividers[0] - (short.rect.x + short.rect.width)).toBeCloseTo(text.stripHeight * 0.2, 6);
+    // 아직 못 불러온 이미지 로고: 최대 폭(띠 높이×1.6)을 잡아 둔다
+    const pending = render(deriveSlots({ ...base, camera: { id: 'c', brand: 'C', model: 'M', lens: '', logoId: 'camera-logo' }, film: { id: 'f', brand: 'F', name: 'N', iso: 200, logoId: 'film-logo' } }, { design }));
+    for (const region of pending.regions.logos) expect(region.rect.width).toBeCloseTo(pending.stripHeight * 1.6, 6);
   });
   it('hides the same elements in the preview scale and at any resolution of the same aspect ratio', async () => {
     const slots = deriveSlots({ date: '2026-11-16', iso: '400', aperture: '5.6', shutter: '1/500', photographer: 'thewronghand', camera: { id: 'c', brand: 'Kyocera', model: 'Samurai', lens: '25-75mm F3.5-4.3' }, film: { id: 'f', brand: 'Fujifilm', name: 'Superia X-TRA 400', iso: 400 } });

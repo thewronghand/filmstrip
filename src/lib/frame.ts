@@ -1,5 +1,5 @@
 import { FRAME_FONT } from '@/lib/font';
-import { calculateLayout, STRIP_RATIOS, type FrameLayout, type MeasureText } from '@/lib/layout';
+import { calculateLayout, STRIP_RATIOS, type FrameLayout, type MeasureLogo, type MeasureText } from '@/lib/layout';
 import type { FrameSlots } from '@/lib/slots';
 import { DEFAULT_TRANSFORM, isDefaultTransform, transformedSize, type PhotoTransform } from '@/lib/transform';
 
@@ -18,10 +18,26 @@ function measurer(ctx: CanvasRenderingContext2D): MeasureText {
   };
 }
 
-/** 같은 canvas 측정으로 띠 배치(맞춤 결과 포함)를 계산한다. 그리지 않는다. */
-export function measureFrameLayout(ctx: CanvasRenderingContext2D, width: number, height: number, slots: FrameSlots): FrameLayout {
+function logoMeasurer(ctx: CanvasRenderingContext2D, slots: FrameSlots, logos: LogoImages): MeasureLogo {
+  const { logoWidth, logoHeight, logoFont } = STRIP_RATIOS;
+  return (key) => {
+    const slot = slots[key];
+    if (slot?.kind === 'image') {
+      const logo = logos.get(slot.logoId);
+      return logo && logo.width && logo.height ? Math.min(logoWidth, logoHeight * logo.width / logo.height) : logoWidth;
+    }
+    if (slot?.kind === 'text' && slot.text.trim()) {
+      ctx.font = `700 ${MEASURE_STRIP * logoFont}px ${FRAME_FONT}`;
+      return Math.min(logoWidth, ctx.measureText(slot.text).width / MEASURE_STRIP);
+    }
+    return logoWidth;
+  };
+}
+
+/** 같은 canvas 측정으로 띠 배치(맞춤 결과 포함)를 계산한다. 그리지 않는다. 로고 칸 폭은 불러온 로고 이미지로 잰다. */
+export function measureFrameLayout(ctx: CanvasRenderingContext2D, width: number, height: number, slots: FrameSlots, logos: LogoImages = NO_LOGO_IMAGES): FrameLayout {
   ctx.save();
-  try { return calculateLayout(width, height, slots, measurer(ctx)); } finally { ctx.restore(); }
+  try { return calculateLayout(width, height, slots, measurer(ctx), logoMeasurer(ctx, slots, logos)); } finally { ctx.restore(); }
 }
 
 /**
@@ -46,7 +62,7 @@ export function drawFrame(
   // 레이아웃은 변환된(회전 후) 사진 크기 기준 — 띠는 변환된 사진 아래에 붙는다
   const source = naturalSize(image);
   const photo = transformedSize(source.width, source.height, transform);
-  const layout = measureFrameLayout(ctx, photo.width, photo.height, slots);
+  const layout = measureFrameLayout(ctx, photo.width, photo.height, slots, logos);
   ctx.save();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.clearRect(0, 0, layout.width, layout.height);
@@ -105,7 +121,7 @@ export function drawFrame(
       ctx.drawImage(logo, centerX - w / 2, centerY - h / 2, w, h);
     } else if (slot.kind === 'text') {
       ctx.fillStyle = '#242424';
-      ctx.font = `700 ${layout.fontSize * 1.12}px ${FRAME_FONT}`;
+      ctx.font = `700 ${layout.stripHeight * STRIP_RATIOS.logoFont}px ${FRAME_FONT}`;
       ctx.textAlign = 'center';
       ctx.fillText(slot.text, centerX, centerY, area.width);
       ctx.textAlign = 'left';

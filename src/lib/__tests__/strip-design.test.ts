@@ -103,12 +103,12 @@ describe('editor design choices', () => {
   it('offers both the saved version and the latest preset when they differ', () => {
     const latest = { ...mine, name: '내 디자인', logos: [] };
     const choices = stripDesignChoices(mine, [latest]);
-    expect(choices.slice(4).map(({ value, label }) => [value, label])).toEqual([['mine', '내 디자인 (저장된 버전)'], ['latest:mine', '내 디자인']]);
+    expect(choices.slice(5).map(({ value, label }) => [value, label])).toEqual([['mine', '내 디자인 (저장된 버전)'], ['latest:mine', '내 디자인']]);
     expect(choices.find((choice) => choice.value === 'latest:mine')?.design).toBe(latest);
     // 같으면 하나만
     expect(stripDesignChoices(mine, [mine]).filter((choice) => choice.design.id === 'mine')).toHaveLength(1);
     // 지워진 프리셋의 스냅숏
     expect(stripDesignChoices(mine, []).at(-1)).toMatchObject({ value: 'mine', label: '내 디자인' });
-    expect(stripDesignChoices(BUILTIN_STRIP_DESIGNS.film, []).map((choice) => choice.value)).toEqual(['classic', 'film', 'camera', 'photographer']);
+    expect(stripDesignChoices(BUILTIN_STRIP_DESIGNS.film, []).map((choice) => choice.value)).toEqual(['classic', 'film', 'camera', 'photographer', 'dual-logo']);
   });
 });
