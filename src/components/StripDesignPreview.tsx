@@ -52,13 +52,14 @@ export function availableChoice(id: string, items: readonly { id: string }[]): s
   return id === 'none' || items.some((item) => item.id === id) ? id : items[0]?.id ?? 'none';
 }
 
-interface Props { design: StripDesign; cameras: Camera[]; films: Film[]; logos: StoredLogo[] }
+// photographer: 촬영자 이름 처음 값(프로필 기본값)
+interface Props { design: StripDesign; cameras: Camera[]; films: Film[]; logos: StoredLogo[]; photographer?: string }
 
 /** 확인 화면 — 실제 렌더러(drawFrame)로 회색 판 위에 띠를 그리고, 띠 부분만 크게 잘라 보여 준다. */
-export function StripDesignPreview({ design, cameras, films, logos }: Props) {
+export function StripDesignPreview({ design, cameras, films, logos, photographer: defaultPhotographer = '' }: Props) {
   const [chosenCamera, setCameraId] = useState(cameras[0]?.id ?? 'none');
   const [chosenFilm, setFilmId] = useState(films[0]?.id ?? 'none');
-  const [photographer, setPhotographer] = useState('thewronghand');
+  const [photographer, setPhotographer] = useState(defaultPhotographer);
   const [date, setDate] = useState('2026-11-16');
   const [iso, setIso] = useState('400');
   const [aperture, setAperture] = useState('5.6');

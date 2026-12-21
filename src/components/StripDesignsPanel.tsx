@@ -21,6 +21,8 @@ import { deleteStripDesign, readStripDesigns, saveStripDesign } from '@/lib/stri
 
 interface Props {
   designs: StripDesign[];
+  /** 확인 화면의 촬영자 이름 처음 값(프로필 기본값) */
+  photographer?: string;
   /** 0006 테이블이 있는지 — 없으면 내장만 보이고 복제·저장을 막는다 */
   available: boolean;
   cameras: Camera[];
@@ -40,7 +42,7 @@ export function selectionDirty(selection: DesignSelection): boolean {
   return !isBuiltinDesignId(selection.shown.id) && isStripDesignDirty(selection.shown, selection.saved);
 }
 
-export function StripDesignsPanel({ designs, available, cameras, films, logos, onDesignsChange, onDesignSaved, onDirtyChange }: Props) {
+export function StripDesignsPanel({ designs, available, cameras, films, logos, onDesignsChange, onDesignSaved, onDirtyChange, photographer = '' }: Props) {
   const [selection, setSelection] = useState<DesignSelection>(() => selectDesign(DEFAULT_STRIP_DESIGN));
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
@@ -101,7 +103,7 @@ export function StripDesignsPanel({ designs, available, cameras, films, logos, o
     </VStack>
     <VStack className="design-workspace" gap={4}>
       {/* 칩을 바꾸면 바로 결과가 보이게 미리보기를 위에 고정한다 */}
-      <div className="design-preview-sticky"><StripDesignPreview design={shown} cameras={cameras} films={films} logos={logos} /></div>
+      <div className="design-preview-sticky"><StripDesignPreview design={shown} cameras={cameras} films={films} logos={logos} photographer={photographer} /></div>
       <VStack role="status" aria-live="polite">{error && <Banner status="error" title={error} container="section" />}</VStack>
       {readOnly && <HStack className="design-readonly" gap={2}><Text as="p" type="supporting">내장 디자인은 읽기 전용입니다.</Text><ActionButton label="복제해서 편집" variant="primary" size="sm" isDisabled={!available || blocked} onClick={() => setSelection(duplicateSelection(shown, crypto.randomUUID()))} /></HStack>}
       <StripDesignEditor design={shown} isBuiltin={readOnly} readOnly={working} onChange={(next) => setSelection((current) => ({ ...current, shown: next }))} />

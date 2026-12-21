@@ -37,6 +37,8 @@ interface Props {
   isOpen: boolean; onOpenChange: (open: boolean) => void; data: PresetData; loading: boolean; onDataChange: (data: PresetData) => void;
   /** 내 띠 디자인과 그 변경·저장 알림 */
   designs: StripDesign[]; onDesignsChange: (designs: StripDesign[]) => void; onDesignSaved: (design: StripDesign) => void;
+  /** 띠 디자인 확인 화면의 촬영자 이름 처음 값(프로필 기본값) */
+  photographer?: string;
 }
 type PresetTab = 'presets' | 'designs';
 
@@ -64,7 +66,7 @@ export function restoreDescription(data: PresetData | null): string {
   return data?.designs ? `${base} 내 띠 디자인도 백업의 ${data.designs.length}개로 교체하고, 백업에 없는 디자인은 삭제합니다.` : base;
 }
 
-export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChange, designs, onDesignsChange, onDesignSaved }: Props) {
+export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChange, designs, onDesignsChange, onDesignSaved, photographer = '' }: Props) {
   const [tab, setTab] = useState<PresetTab>('presets');
   const [designDirty, setDesignDirty] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
@@ -248,7 +250,7 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
         </div>
         {/* 탭을 옮겨도 편집 중인 디자인이 남도록 숨기기만 한다 */}
         <div id="preset-tab-designs" role="tabpanel" aria-labelledby="preset-tab-designs-trigger" hidden={tab !== 'designs'} className="design-tab">
-          <StripDesignsPanel key={designSession} designs={designs} available={stripDesignsAvailable()} cameras={data.cameras} films={data.films} logos={data.logos} onDesignsChange={onDesignsChange} onDesignSaved={onDesignSaved} onDirtyChange={changeDesignDirty} />
+          <StripDesignsPanel key={designSession} designs={designs} available={stripDesignsAvailable()} cameras={data.cameras} films={data.films} logos={data.logos} onDesignsChange={onDesignsChange} onDesignSaved={onDesignSaved} onDirtyChange={changeDesignDirty} photographer={photographer} />
         </div>
     </VStack>}
   </Dialog>

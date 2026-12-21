@@ -54,6 +54,21 @@ describe('session refresh proxy', () => {
     expect(response.cookies.get('sb-test-auth-token')?.maxAge).toBe(0);
   });
 
+  it('also clears an unapproved session on profile pages and returns to the same page', async () => {
+    state.user = { id: 'user-b', email: 'other@example.com' };
+    const response = await proxy(new NextRequest('http://localhost:3417/u/iluye_at'));
+    expect(state.signOut).toHaveBeenCalledOnce();
+    expect(response.headers.get('location')).toBe('http://localhost:3417/u/iluye_at?auth_error=forbidden');
+  });
+
+  it('lets every listed account through', async () => {
+    vi.stubEnv('ALLOWED_EMAILS', 'owner@example.com, Friend@Example.com');
+    state.user = { id: 'user-f', email: 'friend@example.com', email_confirmed_at: '2026-12-21T00:00:00Z', app_metadata: { provider: 'google' } };
+    const response = await proxy(new NextRequest('http://localhost:3417/u/friend-a'));
+    expect(response.headers.get('location')).toBeNull();
+    expect(state.signOut).not.toHaveBeenCalled();
+  });
+
   it('leaves API authorization to the handler so it can report 403', async () => {
     state.user = { id: 'user-b', email: 'other@example.com' };
     const response = await proxy(new NextRequest('http://localhost:3417/api/storage/upload-url'));

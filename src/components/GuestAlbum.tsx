@@ -11,7 +11,7 @@ import { CollageGrid } from '@/components/CollageGrid';
 import { Header } from '@/components/Header';
 import { FittedPhotoGlow, PhotoGlow } from '@/components/PhotoGlow';
 import { describeError } from '@/lib/errors';
-import type { GuestInitialAlbum } from '@/lib/home-initial';
+import type { AlbumViewer, GuestInitialAlbum } from '@/lib/home-initial';
 import { afterDecode, imageLoadHandlers } from '@/lib/image-settle';
 import { albumPageLayoutPhotos } from '@/lib/layouts/collage';
 import { publicPhotoLabel, PUBLIC_ALBUM_PAGE_SIZE, type PublicAlbumItem } from '@/lib/public-album';
@@ -20,8 +20,10 @@ import { fetchPublicAlbumPage, requestPublicImageUrls } from '@/lib/public-album
 // 비로그인 게스트용 읽기 전용 앨범 — 공개 라우트(/api/public/*)만 쓰고, 편집·내보내기·삭제·백필은 없다.
 const THUMBNAIL_RENEW_MS = 55 * 60 * 1000;
 
+// slug: 이 앨범 주인의 링크 이름(null이면 받을 공개 사진이 없다 — 홈 프로필 미등록). homeHref: 로고 주소.
+// viewer: 다른 사람 페이지를 보는 로그인한 허용 계정(로그아웃 버튼·'내 앨범'), 없으면 로그인 버튼.
 // initial: 서버가 렌더한 첫 페이지와 썸네일 서명 URL(없으면 지금처럼 브라우저가 받는다)
-interface Props { onSignIn: () => void; authMessage: string; initial?: GuestInitialAlbum | null }
+interface Props { slug: string | null; homeHref?: string; onSignIn: () => void; viewer?: AlbumViewer | null; onSignOut?: () => void; authMessage: string; initial?: GuestInitialAlbum | null }
 
 function GuestPage({ items, renderPhoto }: { items: PublicAlbumItem[]; renderPhoto: (id: string) => ReactNode }) {
   const pages = useMemo(() => [albumPageLayoutPhotos(items.map((item) => ({ id: item.id, width: item.thumbnail_width, height: item.thumbnail_height })), false)], [items]);
@@ -53,7 +55,7 @@ function GuestTile({ item, url, failed = false, onView, onImageError, onImageLoa
   </>;
 }
 
-function GuestDetail({ item, onClose }: { item: PublicAlbumItem; onClose: () => void }) {
+function GuestDetail({ slug, item, onClose }: { slug: string; item: PublicAlbumItem; onClose: () => void }) {
   const [renderedUrl, setRenderedUrl] = useState('');
   // 완성본 걷힘: 대기(효과) → 걷히는 중 → 효과 제거. cached면 효과 없이 바로
   const [loaded, setLoaded] = useState<false | 'fade' | 'cached'>(false);
@@ -63,13 +65,13 @@ function GuestDetail({ item, onClose }: { item: PublicAlbumItem; onClose: () => 
   const label = publicPhotoLabel(item);
   useEffect(() => {
     let cancelled = false;
-    requestPublicImageUrls([item.id], 'rendered').then((urls) => {
+    requestPublicImageUrls(slug, [item.id], 'rendered').then((urls) => {
       const url = urls.get(item.id);
       if (!url) throw new Error('완성본을 불러오지 못했습니다.');
       if (!cancelled) setRenderedUrl(url);
     }).catch(() => { if (!cancelled) setError('완성본을 불러오지 못했습니다.'); });
     return () => { cancelled = true; };
-  }, [item.id]);
+  }, [slug, item.id]);
   return <Dialog className="album-detail" isOpen onOpenChange={(open) => { if (!open) onClose(); }} width="min(1200px, 100dvw)" maxHeight="96dvh" style={{ width: 'min(1200px, var(--album-detail-width))', maxWidth: '100dvw', height: '92dvh' }} purpose="info">
     <DialogHeader title={label} onOpenChange={(open) => { if (!open) onClose(); }} />
     {error && <div role="status" aria-live="polite"><Banner status="error" title={error} container="section" /></div>}
@@ -80,13 +82,15 @@ function GuestDetail({ item, onClose }: { item: PublicAlbumItem; onClose: () => 
   </Dialog>;
 }
 
-export function GuestAlbum({ onSignIn, authMessage, initial = null }: Props) {
+export function GuestAlbum({ slug, homeHref = '/', onSignIn, viewer = null, onSignOut, authMessage, initial = null }: Props) {
+  // slug가 없으면 아무것도 받지 않는다: 첫 페이지(빈 앨범)가 있으면 홈 프로필 미등록, 없으면 프로필 조회 실패라 오류를 보인다
+  const unavailable = slug === null && !initial;
   const [pages, setPages] = useState<PublicAlbumItem[][]>(() => initial?.items.length ? [initial.items] : []);
-  const [loading, setLoading] = useState(!initial);
+  const [loading, setLoading] = useState(!initial && !unavailable);
   const [moreLoading, setMoreLoading] = useState(false);
   const [hasMore, setHasMore] = useState(initial ? initial.items.length === PUBLIC_ALBUM_PAGE_SIZE : false);
   const [offset, setOffset] = useState(initial?.items.length ?? 0);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(unavailable ? '앨범을 불러오지 못했습니다.' : '');
   const [urls, setUrls] = useState<Record<string, string>>(() => ({ ...initial?.urls }));
   const [detailId, setDetailId] = useState<string | null>(null);
   const mounted = useRef(true);
@@ -101,24 +105,24 @@ export function GuestAlbum({ onSignIn, authMessage, initial = null }: Props) {
 
   useEffect(() => {
     mounted.current = true;
-    if (hasInitial.current) return () => { mounted.current = false; };
+    if (hasInitial.current || slug === null) return () => { mounted.current = false; };
     let cancelled = false;
-    fetchPublicAlbumPage(0).then((page) => {
+    fetchPublicAlbumPage(slug, 0).then((page) => {
       if (cancelled) return;
       setPages(page.length ? [page] : []); setOffset(page.length); setHasMore(page.length === PUBLIC_ALBUM_PAGE_SIZE);
     }).catch((failure) => { if (!cancelled) setError(describeError(failure, '앨범을 불러오지 못했습니다.')); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; mounted.current = false; };
-  }, []);
+  }, [slug]);
 
   const requestThumbnails = useCallback(async (ids: string[]) => {
-    if (!ids.length) return;
+    if (!ids.length || slug === null) return;
     try {
-      const signed = await requestPublicImageUrls(ids, 'thumbnail');
+      const signed = await requestPublicImageUrls(slug, ids, 'thumbnail');
       for (const [id, url] of signed) urlsRef.current[id] = url;
       if (mounted.current) setUrls({ ...urlsRef.current });
     } catch (failure) { if (mounted.current) setError(describeError(failure, '앨범 이미지를 불러오지 못했습니다.')); }
-  }, []);
+  }, [slug]);
   useEffect(() => { void requestThumbnails(items.map((item) => item.id).filter((id) => !urlsRef.current[id])); }, [items, requestThumbnails]);
   useEffect(() => {
     const timer = window.setInterval(() => { void requestThumbnails(Object.keys(urlsRef.current)); }, THUMBNAIL_RENEW_MS);
@@ -133,10 +137,10 @@ export function GuestAlbum({ onSignIn, authMessage, initial = null }: Props) {
     void requestThumbnails([id]);
   }
   async function more() {
-    if (moreLoading) return;
+    if (moreLoading || slug === null) return;
     setMoreLoading(true); setError('');
     try {
-      const page = await fetchPublicAlbumPage(offset);
+      const page = await fetchPublicAlbumPage(slug, offset);
       if (!mounted.current) return;
       const seen = new Set(items.map((item) => item.id));
       const added = page.filter((item) => !seen.has(item.id));
@@ -152,7 +156,7 @@ export function GuestAlbum({ onSignIn, authMessage, initial = null }: Props) {
   }
   const detail = detailId ? byId.get(detailId) : undefined;
   return <VStack className="app-shell">
-    <Header onSignIn={onSignIn} />
+    {viewer && onSignOut ? <Header homeHref={homeHref} onSignOut={onSignOut} myAlbumHref={viewer.myAlbumHref} /> : <Header homeHref={homeHref} onSignIn={onSignIn} />}
     <VStack as="main" className="workspace">
       <Heading level={1} className="visually-hidden">앨범</Heading>
       <VStack role="status" aria-live="polite">{authMessage && <Banner status="error" title={authMessage} container="section" />}</VStack>
@@ -163,6 +167,6 @@ export function GuestAlbum({ onSignIn, authMessage, initial = null }: Props) {
         {hasMore && <div className="album-more"><ActionButton label={moreLoading ? '불러오는 중...' : '더 보기'} isDisabled={moreLoading} onClick={() => { void more(); }} /></div>}
       </section>
     </VStack>
-    {detail && <GuestDetail key={detail.id} item={detail} onClose={() => setDetailId(null)} />}
+    {detail && slug !== null && <GuestDetail key={detail.id} slug={slug} item={detail} onClose={() => setDetailId(null)} />}
   </VStack>;
 }

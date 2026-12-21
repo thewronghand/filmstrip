@@ -28,8 +28,8 @@ function respond(items: ReturnType<typeof photo>[]) {
   });
   vi.stubGlobal('fetch', fetchMock);
 }
-async function render() {
-  await act(async () => { root.render(<GuestAlbum onSignIn={() => {}} authMessage="" />); });
+async function render(props: Partial<Parameters<typeof GuestAlbum>[0]> = {}) {
+  await act(async () => { root.render(<GuestAlbum slug="friend_a" onSignIn={() => {}} authMessage="" {...props} />); });
   // 목록 → 썸네일 주소 요청이 끝날 때까지 기다린다
   for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
 }
@@ -70,7 +70,48 @@ describe('guest album', () => {
     respond([]);
     await render();
     expect(container.textContent).toContain('공개된 사진이 없습니다.');
-    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual(['/api/public/album?offset=0']);
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual(['/api/public/album?slug=friend_a&offset=0']);
+  });
+
+  it('asks for the page owner\'s photos by slug in both public routes', async () => {
+    respond([photo(1)]);
+    await render();
+    expect(String(fetchMock.mock.calls[0][0])).toBe('/api/public/album?slug=friend_a&offset=0');
+    const body = JSON.parse(String(fetchMock.mock.calls.find(([input]) => String(input) === '/api/public/image-urls')?.[1]?.body)) as { slug: string };
+    expect(body.slug).toBe('friend_a');
+  });
+
+  it('shows a logged-in viewer of another page a link to their own album and sign-out instead of sign-in', async () => {
+    respond([]);
+    await render({ viewer: { myAlbumHref: '/u/me' }, onSignOut: () => {} });
+    const link = [...container.querySelectorAll('a')].find((element) => element.textContent?.includes('내 앨범'));
+    expect(link?.getAttribute('href')).toBe('/u/me');
+    const labels = [...container.querySelectorAll('button, a')].map((element) => element.textContent ?? '').join('|');
+    expect(labels).toContain('로그아웃');
+    expect(labels).not.toContain('로그인');
+    for (const forbidden of ['편집', '삭제', '프리셋', '새로 만들기']) expect(labels).not.toContain(forbidden);
+  });
+
+  it('hides the own-album link when the viewer has no profile', async () => {
+    respond([]);
+    await render({ viewer: { myAlbumHref: null }, onSignOut: () => {} });
+    expect(container.textContent).not.toContain('내 앨범');
+    expect(container.textContent).toContain('로그아웃');
+  });
+
+  it('fetches nothing and shows an empty album when the home profile is not registered', async () => {
+    respond([photo(1)]);
+    await render({ slug: null, initial: { items: [], urls: {} } });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('공개된 사진이 없습니다.');
+  });
+
+  it('shows the load error instead of an empty album when the home profile lookup failed', async () => {
+    respond([photo(1)]);
+    await render({ slug: null, initial: null });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('앨범을 불러오지 못했습니다.');
+    expect(container.textContent).not.toContain('공개된 사진이 없습니다.');
   });
 });
 
@@ -120,9 +161,9 @@ describe('guest album rendered by the server', () => {
   it('requests only the thumbnails the server could not sign', async () => {
     respond([]);
     const first = guestInitial.items[0].id;
-    await act(async () => { root.render(<GuestAlbum onSignIn={() => {}} authMessage="" initial={{ items: guestInitial.items, urls: { [first]: signed(first) } }} />); });
+    await act(async () => { root.render(<GuestAlbum slug="home" onSignIn={() => {}} authMessage="" initial={{ items: guestInitial.items, urls: { [first]: signed(first) } }} />); });
     for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); });
     expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual(['/api/public/image-urls']);
-    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ ids: [guestInitial.items[1].id], kind: 'thumbnail' });
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ slug: 'home', ids: [guestInitial.items[1].id], kind: 'thumbnail' });
   });
 });

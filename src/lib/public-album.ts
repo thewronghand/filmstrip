@@ -1,5 +1,6 @@
 // 게스트 공개 앨범의 서버·브라우저 공용 타입과 입력 검증(순수 함수)
 import type { Glow } from '@/lib/glow';
+import { isProfileSlug } from '@/lib/profile';
 
 export const PUBLIC_ALBUM_PAGE_SIZE = 30;
 export const MAX_PUBLIC_IDS = 100;
@@ -42,12 +43,13 @@ export function parsePublicIds(value: unknown): string[] | null {
   return [...new Set(value.map((id: string) => id.toLowerCase()))];
 }
 
-export function parsePublicImageRequest(input: unknown): { ids: string[]; kind: PublicImageKind } | null {
+/** 어느 사람 앨범인지(slug), 1~100개 uuid, 썸네일·완성본 종류만 받는다. */
+export function parsePublicImageRequest(input: unknown): { slug: string; ids: string[]; kind: PublicImageKind } | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const { ids, kind } = input as Record<string, unknown>;
+  const { slug, ids, kind } = input as Record<string, unknown>;
   const parsed = parsePublicIds(ids);
-  if (!parsed || !isPublicImageKind(kind)) return null;
-  return { ids: parsed, kind };
+  if (!isProfileSlug(slug) || !parsed || !isPublicImageKind(kind)) return null;
+  return { slug, ids: parsed, kind };
 }
 
 /** 업로드 경로 형식(`<user>/<kind>/<uuid>.<ext>`)이고 요청한 종류일 때만 서명한다 — 원본·로고 경로 방어. */

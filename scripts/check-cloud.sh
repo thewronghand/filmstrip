@@ -8,7 +8,8 @@ ORIGIN="${1:-http://localhost:3417}"
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "OK   $1 ($2)"; else echo "FAIL $1 (got $2, want $3)"; fail=1; fi; }
 
-for k in NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY ALLOWED_EMAIL R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
+[ -n "${ALLOWED_EMAILS:-${ALLOWED_EMAIL:-}}" ] || { echo "FAIL ALLOWED_EMAILS 비어 있음"; fail=1; }
+for k in NEXT_PUBLIC_SUPABASE_URL NEXT_PUBLIC_SUPABASE_ANON_KEY R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET; do
   [ -n "${!k:-}" ] || { echo "FAIL $k 비어 있음"; fail=1; }
 done
 

@@ -51,7 +51,7 @@ Node.js 20.9 이상과 pnpm을 준비합니다.
 
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- `ALLOWED_EMAIL` — 관리 기능을 허용할 계정 이메일. Google로 로그인하고 이메일이 확인된 이 계정만 허용됩니다.
+- `ALLOWED_EMAILS` — 로그인을 허용할 계정 이메일 목록(쉼표 구분). Google로 로그인하고 이메일이 확인된 이 계정들만 허용됩니다. 없으면 예전 `ALLOWED_EMAIL`(하나)을 씁니다.
 - `R2_ACCOUNT_ID`
 - `R2_ACCESS_KEY_ID`
 - `R2_SECRET_ACCESS_KEY`
@@ -61,9 +61,9 @@ Supabase 프로젝트에서 Google 로그인 공급자를 켜야 하고, R2 버�
 
 ### 데이터베이스 마이그레이션
 
-`supabase/migrations/`의 SQL 파일을 번호 순서대로(0001 → 0007) 적용합니다. Supabase CLI(devDependency)로 프로젝트를 link했다면 `pnpm exec supabase db push --dry-run`으로 적용될 내용을 확인한 뒤 `pnpm exec supabase db push`로 적용합니다. CLI 없이 Supabase SQL Editor에 파일을 순서대로 붙여 넣어 실행해도 됩니다. 일부 파일은 트리거 함수를 다시 정의하므로, 앞 번호 파일을 다시 실행했다면 각 파일 머리말의 안내대로 뒤 번호 파일도 다시 실행합니다.
+`supabase/migrations/`의 SQL 파일을 번호 순서대로(0001 → 0008) 적용합니다. Supabase CLI(devDependency)로 프로젝트를 link했다면 `pnpm exec supabase db push --dry-run`으로 적용될 내용을 확인한 뒤 `pnpm exec supabase db push`로 적용합니다. CLI 없이 Supabase SQL Editor에 파일을 순서대로 붙여 넣어 실행해도 됩니다. 일부 파일은 트리거 함수를 다시 정의하므로, 앞 번호 파일을 다시 실행했다면 각 파일 머리말의 안내대로 뒤 번호 파일도 다시 실행합니다.
 
-게스트 앨범에 보일 소유자는 `0004_public_album.sql` 안의 주석에 있는 `album_owner` 등록 SQL을 본인 이메일로 바꿔 한 번 실행해 지정합니다.
+사람마다 앨범 링크(`/u/<slug>`)가 있습니다. `/`는 홈 프로필(0008이 예전 게스트 앨범 소유자를 옮김)의 앨범입니다. 사람을 더하려면 `ALLOWED_EMAILS`에 이메일을 넣고, 그 사람이 한 번 로그인한 뒤 `0008_profiles.sql` 끝 주석의 등록 SQL을 실행합니다.
 
 ### 실행
 
