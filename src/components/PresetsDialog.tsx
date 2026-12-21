@@ -33,21 +33,25 @@ import { stripDesignsAvailable } from '@/lib/strip-designs-repo';
 import { cameraExposureAvailable, deletePreset, readPresets, replacePresets, savePreset, type RestoreProgress } from '@/lib/presets-repo';
 
 interface DeleteTarget { kind: PresetKind; id: string }
+/** 사진 EXIF 카메라로 새 카메라 프리셋을 열 때 채울 값 */
+export interface CameraPrefill { brand: string; model: string; lens: string }
 interface Props {
   isOpen: boolean; onOpenChange: (open: boolean) => void; data: PresetData; loading: boolean; onDataChange: (data: PresetData) => void;
   /** 내 띠 디자인과 그 변경·저장 알림 */
   designs: StripDesign[]; onDesignsChange: (designs: StripDesign[]) => void; onDesignSaved: (design: StripDesign) => void;
   /** 띠 디자인 확인 화면의 촬영자 이름 처음 값(프로필 기본값) */
   photographer?: string;
+  /** 처음 마운트될 때 이 값으로 카메라 추가 양식을 연다(편집기 '이 카메라로 프리셋 만들기') */
+  cameraPrefill?: CameraPrefill | null;
 }
 type PresetTab = 'presets' | 'designs';
 
-function newDraft(kind: PresetKind, preset?: Camera | Film): PresetDraft {
-  const brand = preset?.brand ?? '';
+function newDraft(kind: PresetKind, preset?: Camera | Film, prefill?: CameraPrefill): PresetDraft {
+  const brand = preset?.brand ?? prefill?.brand ?? '';
   return {
     key: `${kind}:${preset?.id ?? 'new'}`, kind, id: preset?.id, brand,
-    name: preset ? ('model' in preset ? preset.model : preset.name) : '',
-    lens: preset && 'lens' in preset ? preset.lens : '',
+    name: preset ? ('model' in preset ? preset.model : preset.name) : prefill?.model ?? '',
+    lens: preset && 'lens' in preset ? preset.lens : prefill?.lens ?? '',
     ...(preset && 'model' in preset ? { autoExposure: preset.autoExposure === true, apertureSpec: preset.apertureSpec ?? '', shutterSpec: preset.shutterSpec ?? '' } : {}),
     iso: preset && 'iso' in preset ? preset.iso : null,
     logoId: preset?.logoId, searchTerm: defaultLogoSearch(brand), searchEdited: false, dirty: false,
@@ -66,15 +70,15 @@ export function restoreDescription(data: PresetData | null): string {
   return data?.designs ? `${base} 내 띠 디자인도 백업의 ${data.designs.length}개로 교체하고, 백업에 없는 디자인은 삭제합니다.` : base;
 }
 
-export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChange, designs, onDesignsChange, onDesignSaved, photographer = '' }: Props) {
+export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChange, designs, onDesignsChange, onDesignSaved, photographer = '', cameraPrefill }: Props) {
   const [tab, setTab] = useState<PresetTab>('presets');
   const [designDirty, setDesignDirty] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   // 닫기 확인 후 띠 디자인 편집 상태를 버리려고 패널을 다시 마운트한다
   const [designSession, setDesignSession] = useState(0);
   const changeDesignDirty = useCallback((dirty: boolean) => setDesignDirty(dirty), []);
-  const [draft, setDraft] = useState<PresetDraft | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [draft, setDraft] = useState<PresetDraft | null>(() => cameraPrefill ? newDraft('camera', undefined, cameraPrefill) : null);
+  const [drawerOpen, setDrawerOpen] = useState(Boolean(cameraPrefill));
   const [logoSearch, setLogoSearch] = useState(emptyLogoSearch);
   const { candidates, term: appliedSearch, continuation } = logoSearch;
   const [error, setError] = useState('');
