@@ -197,7 +197,7 @@ export function stripDesignKey(design: StripDesign): string {
 export interface StripDesignChoice { value: string; label: string; design: StripDesign }
 const LATEST_PREFIX = 'latest:';
 /**
- * 편집기 '띠 구성' 선택지 — 내장 4종 + 내 디자인. 사진에 남은 스냅숏이 같은 ID 내 디자인의 지금 내용과 다르면
+ * 편집기 '띠 구성' 선택지 — 내장 디자인 + 내 디자인. 사진에 남은 스냅숏이 같은 ID 내 디자인의 지금 내용과 다르면
  * 스냅숏은 '<이름> (저장된 버전)'으로, 최신본은 '<이름>'으로 따로 둔다. 프리셋이 지워진 스냅숏도 선택지로 남긴다.
  * 선택 값은 디자인 ID(스냅숏)와 'latest:<ID>'(최신본)라 겹치지 않는다.
  */

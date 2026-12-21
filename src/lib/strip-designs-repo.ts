@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/browser';
 type Client = ReturnType<typeof createClient>;
 interface StripDesignRow { id: string; name: string; design: unknown; sort_order: number }
 
-// 0006 마이그레이션 전 DB에는 strip_designs 테이블이 없다 — 내 디자인 없이 내장 4종만 쓰고 저장 UI를 막는다.
+// 0006 마이그레이션 전 DB에는 strip_designs 테이블이 없다 — 내 디자인 없이 내장 디자인만 쓰고 저장 UI를 막는다.
 let tableAvailable = true;
 export function stripDesignsAvailable(): boolean { return tableAvailable; }
 export function isMissingStripDesignsTable(error: unknown): boolean {
