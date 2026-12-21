@@ -1,5 +1,6 @@
 import type { Camera, Film } from '@/lib/models';
-import { resolveStripDesign, stripDesignKey, type LegacyLayoutId, type StripDesign, type StripField, type StripLogoSource, type StripPriority } from '@/lib/strip-design';
+import type { ProfileMode } from '@/lib/profile';
+import { defaultStripDesign, resolveStripDesign, stripDesignKey, type LegacyLayoutId, type StripDesign, type StripField, type StripLogoSource, type StripPriority } from '@/lib/strip-design';
 import type { PhotoTransform } from '@/lib/transform';
 
 export type TextSlot = 'topLeft' | 'bottomLeft' | 'topRight' | 'bottomRight';
@@ -81,6 +82,13 @@ function autoExposureSettings(iso: string, camera: Camera, choice: ExposureSpecC
     selected.shutter ? clean(camera.shutterSpec ?? '') : '',
   ].filter(Boolean);
   return [iso, specs.length ? `AUTO (${specs.join(' ')})` : 'AUTO'].filter(Boolean).join(' ');
+}
+
+/** 새 편집의 처음 overrides — 필름 모드는 빈 값(기본 디자인), 디지털 모드는 디지털 내장 디자인 스냅숏. */
+export function initialSlotOverrides(mode: ProfileMode): SlotOverrides {
+  if (mode === 'film') return {};
+  const design = defaultStripDesign(mode);
+  return { design, designId: design.id };
 }
 
 /** 띠 디자인을 바꾼다 — 직접 고친 텍스트 줄은 초기화하고 로고 선택은 유지한다(새 디자인에 없는 로고 칸의 선택만 뺀다). */

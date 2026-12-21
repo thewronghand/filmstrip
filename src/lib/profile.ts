@@ -1,6 +1,14 @@
 // 사람별 앨범 링크(/u/<slug>) 공용 규칙 — 서버·브라우저 공용 순수 모듈. DB check(0008)와 같은 패턴이다.
 export const PROFILE_SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{1,29}$/;
 
+/** 프로필의 촬영 방식(0008 `profiles.mode`). digital이면 편집기·프리셋에서 필름 선택을 숨기고 디지털용 띠 구성으로 시작한다. */
+export type ProfileMode = 'film' | 'digital';
+
+/** 저장값을 촬영 방식으로 읽는다. 없거나 모르는 값은 film(지금 화면 그대로). */
+export function parseProfileMode(value: unknown): ProfileMode {
+  return value === 'digital' ? 'digital' : 'film';
+}
+
 export function isProfileSlug(value: unknown): value is string {
   return typeof value === 'string' && PROFILE_SLUG_PATTERN.test(value);
 }

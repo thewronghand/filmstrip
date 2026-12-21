@@ -2,7 +2,7 @@ import 'server-only';
 import type { AlbumItem } from '@/lib/album-gallery';
 import { queryAlbumPageForRequest } from '@/lib/album-query';
 import { guestAuthMessage, ownsAlbumPage, type AlbumPageInfo, type GuestInitialAlbum, type HomeInitial, type OwnProfile, type OwnerInitialAlbum } from '@/lib/home-initial';
-import { isProfileSlug, profilePath } from '@/lib/profile';
+import { isProfileSlug, parseProfileMode, profilePath } from '@/lib/profile';
 import { readPublicAlbumPage, signPublicImageUrls } from '@/lib/public-album.server';
 import { ownsStorageKey } from '@/lib/r2-validation';
 import { signDownloadUrls } from '@/lib/storage-sign.server';
@@ -47,11 +47,11 @@ async function loadOwnerAlbum(userId: string): Promise<OwnerInitialAlbum | null>
 /** 로그인한 계정의 자기 프로필(RLS: 자기 행만). 없거나 읽지 못하면 null — 그때는 게스트 화면이다. */
 async function readOwnProfile(userId: string): Promise<OwnProfile | null> {
   try {
-    const { data, error } = await (await createClient()).from('profiles').select('slug, photographer, is_home').eq('user_id', userId).maybeSingle();
+    const { data, error } = await (await createClient()).from('profiles').select('slug, photographer, is_home, mode').eq('user_id', userId).maybeSingle();
     if (error || !data) return null;
-    const row = data as { slug?: unknown; photographer?: unknown; is_home?: unknown };
+    const row = data as { slug?: unknown; photographer?: unknown; is_home?: unknown; mode?: unknown };
     if (!isProfileSlug(row.slug)) return null;
-    return { slug: row.slug, photographer: typeof row.photographer === 'string' ? row.photographer : '', isHome: row.is_home === true };
+    return { slug: row.slug, photographer: typeof row.photographer === 'string' ? row.photographer : '', isHome: row.is_home === true, mode: parseProfileMode(row.mode) };
   } catch { return null; }
 }
 
@@ -69,7 +69,7 @@ export async function loadHomeInitial(page: AlbumPageInfo, authError: string | n
   if (auth.status === 200) {
     const own = await readOwnProfile(auth.user.id);
     if (own && ownsAlbumPage(own, page)) {
-      return { mode: 'owner', page: { slug: own.slug, isHome: page.isHome }, photographer: own.photographer, album: await withTimeout(loadOwnerAlbum(auth.user.id), albumTimeoutMs) };
+      return { mode: 'owner', page: { slug: own.slug, isHome: page.isHome }, photographer: own.photographer, profileMode: own.mode, album: await withTimeout(loadOwnerAlbum(auth.user.id), albumTimeoutMs) };
     }
     return { mode: 'guest', page, authMessage: '', viewer: { myAlbumHref: own ? profilePath(own) : null }, album: await guestAlbum() };
   }

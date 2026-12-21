@@ -50,8 +50,8 @@ describe('first HTML rendered without a browser', () => {
 
   // page.tsx가 실제로 넘기는 진입 컴포넌트 전체(편집기·대화상자 포함)가 브라우저 전역 없이 렌더되는지
   it.each([
-    ['owner grid with the first page', { mode: 'owner', page: home, photographer: 'me', album: ownerInitial }, 'grid'],
-    ['owner list without a first page (server fallback)', { mode: 'owner', page: home, photographer: '', album: null }, 'list'],
+    ['owner grid with the first page', { mode: 'owner', page: home, photographer: 'me', profileMode: 'film', album: ownerInitial }, 'grid'],
+    ['owner list without a first page (server fallback)', { mode: 'owner', page: home, photographer: '', profileMode: 'film', album: null }, 'list'],
     ['guest with the first page and an auth message', { mode: 'guest', page: home, authMessage: '허용되지 않은 계정입니다.', viewer: null, album: guestInitial }, 'grid'],
     ['guest without a first page (server fallback)', { mode: 'guest', page: home, authMessage: '', viewer: null, album: null }, 'grid'],
   ] as const)('renders HomeClient for %s without throwing', (_label, initial, view) => {
@@ -68,7 +68,7 @@ describe('first HTML rendered without a browser', () => {
 
   // 사람별 페이지(/u/<slug>)는 커버 없이 바로 격자, 로고는 그 페이지를 가리킨다
   it.each([
-    ['owner', { mode: 'owner', page: friend, photographer: 'friend', album: ownerInitial }],
+    ['owner', { mode: 'owner', page: friend, photographer: 'friend', profileMode: 'digital', album: ownerInitial }],
     ['guest', { mode: 'guest', page: friend, authMessage: '', viewer: null, album: guestInitial }],
     ['another logged-in account', { mode: 'guest', page: friend, authMessage: '', viewer: { myAlbumHref: '/' }, album: guestInitial }],
   ] as const)('renders a profile page for %s without the cover', (label, initial) => {

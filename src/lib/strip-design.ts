@@ -1,3 +1,4 @@
+import type { ProfileMode } from '@/lib/profile';
 import type { TextSlot } from '@/lib/slots';
 
 /** 띠 줄에 넣을 수 있는 값. */
@@ -67,7 +68,7 @@ function line(items: [StripField, StripPriority][], separator: StripSeparator = 
 export type LegacyLayoutId = 'classic' | 'film' | 'camera' | 'photographer';
 
 /** 내장 디자인 ID. 구버전 layout 4종 + 그 뒤에 추가한 내장(스냅숏으로만 저장돼 layout 호환 대상이 아니다). */
-export type BuiltinDesignId = LegacyLayoutId | 'dual-logo';
+export type BuiltinDesignId = LegacyLayoutId | 'dual-logo' | 'digital';
 
 /** 코드 내장 디자인(읽기 전용). 앞 4종은 이전 띠 구성 4종과 칸 내용이 같다. */
 export const BUILTIN_STRIP_DESIGNS: Record<BuiltinDesignId, StripDesign> = {
@@ -122,12 +123,34 @@ export const BUILTIN_STRIP_DESIGNS: Record<BuiltinDesignId, StripDesign> = {
     },
     logos: [{ source: 'camera', priority: 2 }, { source: 'film', priority: 3 }],
   },
+  // 디지털 모드 기본 — 기본과 같은 자리에 필름 대신 렌즈 뒤 필름 시뮬레이션(EXIF·직접 입력). 좁으면 필름 시뮬레이션이 렌즈보다 먼저 빠진다
+  digital: {
+    id: 'digital', name: '디지털',
+    lines: {
+      topLeft: line([['settings', 1]]),
+      bottomLeft: line([['photographer', 2], ['date', 3]]),
+      topRight: line([['camera', 1]]),
+      bottomRight: line([['lens', 3], ['film', 4]], ' / '),
+    },
+    logos: [{ source: 'camera', priority: 2 }],
+  },
 };
-export const BUILTIN_STRIP_DESIGN_LIST: readonly StripDesign[] = Object.values(BUILTIN_STRIP_DESIGNS);
+/** 필름 모드 내장 목록(디지털 내장 제외 — 필름 모드 화면은 그대로). */
+export const BUILTIN_STRIP_DESIGN_LIST: readonly StripDesign[] = Object.values(BUILTIN_STRIP_DESIGNS).filter((design) => design.id !== 'digital');
 export const DEFAULT_STRIP_DESIGN = BUILTIN_STRIP_DESIGNS.classic;
 
+/** 모드별 내장 목록 — 디지털 모드는 디지털 내장을 맨 앞에 더한다. */
+export function builtinStripDesigns(mode: ProfileMode): readonly StripDesign[] {
+  return mode === 'digital' ? [BUILTIN_STRIP_DESIGNS.digital, ...BUILTIN_STRIP_DESIGN_LIST] : BUILTIN_STRIP_DESIGN_LIST;
+}
+/** 모드별 새 편집의 기본 띠 구성. */
+export function defaultStripDesign(mode: ProfileMode): StripDesign {
+  return mode === 'digital' ? BUILTIN_STRIP_DESIGNS.digital : DEFAULT_STRIP_DESIGN;
+}
+
+/** 내장 디자인 ID인지(모드와 무관 — 디지털 내장도 읽기 전용이고 내 디자인으로 저장할 수 없다). */
 export function isBuiltinDesignId(id: string): boolean {
-  return BUILTIN_STRIP_DESIGN_LIST.some((design) => design.id === id);
+  return Object.values(BUILTIN_STRIP_DESIGNS).some((design) => design.id === id);
 }
 
 /** 구버전 layout 값을 읽는다. 모르는 값은 기본. */
@@ -201,10 +224,10 @@ const LATEST_PREFIX = 'latest:';
  * 스냅숏은 '<이름> (저장된 버전)'으로, 최신본은 '<이름>'으로 따로 둔다. 프리셋이 지워진 스냅숏도 선택지로 남긴다.
  * 선택 값은 디자인 ID(스냅숏)와 'latest:<ID>'(최신본)라 겹치지 않는다.
  */
-export function stripDesignChoices(current: StripDesign, mine: readonly StripDesign[]): StripDesignChoice[] {
+export function stripDesignChoices(current: StripDesign, mine: readonly StripDesign[], mode: ProfileMode = 'film'): StripDesignChoice[] {
   const name = (design: StripDesign) => design.name || '이름 없는 디자인';
   const choices: StripDesignChoice[] = [];
-  for (const design of [...BUILTIN_STRIP_DESIGN_LIST, ...mine]) {
+  for (const design of [...builtinStripDesigns(mode), ...mine]) {
     if (design.id === current.id && stripDesignKey(design) !== stripDesignKey(current)) {
       choices.push({ value: current.id, label: `${name(current)} (저장된 버전)`, design: current });
       choices.push({ value: `${LATEST_PREFIX}${design.id}`, label: name(design), design });
