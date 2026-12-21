@@ -87,7 +87,7 @@ describe('first screen initial data (server)', () => {
     expect(mocks.from).toHaveBeenCalledWith('photos');
     expect(chain.order).toHaveBeenCalledWith('updated_at', { ascending: false });
     expect(range).toHaveBeenCalledWith(0, 29);
-    expect(initial).toEqual({ mode: 'owner', page: HOME, photographer: 'me', album: { items: [ownerItem(1), foreign], urls: { [thumbnailKey(1)]: `https://signed.test/${thumbnailKey(1)}` } } });
+    expect(initial).toEqual({ mode: 'owner', page: HOME, photographer: 'me', profileMode: 'film', album: { items: [ownerItem(1), foreign], urls: { [thumbnailKey(1)]: `https://signed.test/${thumbnailKey(1)}` } } });
     expect(mocks.sign).toHaveBeenCalledTimes(1);
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
@@ -95,7 +95,7 @@ describe('first screen initial data (server)', () => {
   it('falls back to browser loading when the owner query fails', async () => {
     mocks.getAuthorizedUser.mockResolvedValue({ status: 200, user: { id: user } });
     photosQuery({ data: null, error: { code: 'XX000', message: 'down' } });
-    expect(await loadHomeInitial(HOME, null)).toEqual({ mode: 'owner', page: HOME, photographer: 'me', album: null });
+    expect(await loadHomeInitial(HOME, null)).toEqual({ mode: 'owner', page: HOME, photographer: 'me', profileMode: 'film', album: null });
     expect(mocks.sign).not.toHaveBeenCalled();
   });
 
@@ -151,7 +151,7 @@ describe('first screen initial data (server)', () => {
       mocks.sign.mockImplementation(() => new Promise(() => {}));
       const owner = loadHomeInitial(HOME, null, 1500);
       await vi.advanceTimersByTimeAsync(1500);
-      expect(await owner).toEqual({ mode: 'owner', page: HOME, photographer: 'me', album: null });
+      expect(await owner).toEqual({ mode: 'owner', page: HOME, photographer: 'me', profileMode: 'film', album: null });
     } finally { vi.useRealTimers(); }
   });
 
@@ -177,6 +177,22 @@ describe('first screen initial data (server)', () => {
     expect(await loadHomeInitial(FRIEND, null)).toMatchObject({ mode: 'guest', viewer: { myAlbumHref: null } });
   });
 
+  it('passes the own profile mode to the owner screen, film when missing or unknown', async () => {
+    mocks.getAuthorizedUser.mockResolvedValue({ status: 200, user: { id: user } });
+    photosQuery({ data: [], error: null });
+    mocks.profile = { data: { ...friendProfile, mode: 'digital' }, error: null };
+    expect(await loadHomeInitial(FRIEND, null)).toMatchObject({ mode: 'owner', photographer: 'friend', profileMode: 'digital' });
+    expect(profilesChain.select).toHaveBeenLastCalledWith('slug, photographer, is_home, mode');
+    mocks.profile = { data: { ...friendProfile, mode: 'polaroid' }, error: null };
+    expect(await loadHomeInitial(FRIEND, null)).toMatchObject({ mode: 'owner', profileMode: 'film' });
+    mocks.profile = { data: { ...homeProfile, mode: 'film' }, error: null };
+    expect(await loadHomeInitial(HOME, null)).toMatchObject({ mode: 'owner', profileMode: 'film' });
+    // 다른 허용 계정이 남의 페이지를 보면 게스트 화면이라 모드를 넘기지 않는다
+    mocks.profile = { data: { ...friendProfile, mode: 'digital' }, error: null };
+    mocks.rpc.mockResolvedValue({ data: [], error: null });
+    expect(await loadHomeInitial(HOME, null)).not.toHaveProperty('profileMode');
+  });
+
   it('does not query public photos when the home profile is not registered yet', async () => {
     mocks.getAuthorizedUser.mockResolvedValue({ status: 401 });
     expect(await loadHomeInitial({ slug: null, isHome: true }, null)).toEqual({ mode: 'guest', page: { slug: null, isHome: true }, authMessage: '', viewer: null, album: { items: [], urls: {} } });
@@ -187,7 +203,7 @@ describe('first screen initial data (server)', () => {
   });
 
   it('decides page ownership by slug or by the home flag on `/`', () => {
-    const own = { slug: 'friend_a', photographer: '', isHome: false };
+    const own = { slug: 'friend_a', photographer: '', isHome: false, mode: 'film' as const };
     expect(ownsAlbumPage(own, FRIEND)).toBe(true);
     expect(ownsAlbumPage(own, HOME)).toBe(false);
     expect(ownsAlbumPage(own, { slug: 'other', isHome: false })).toBe(false);

@@ -47,14 +47,14 @@ import { loadImage } from '@/lib/download';
 import { preventFileNavigation } from '@/lib/drag';
 import { loadFrameFonts } from '@/lib/font';
 import type { HomeInitial, OwnerInitialAlbum } from '@/lib/home-initial';
-import { LOGIN_NEXT_COOKIE, LOGIN_NEXT_MAX_AGE } from '@/lib/profile';
+import { LOGIN_NEXT_COOKIE, LOGIN_NEXT_MAX_AGE, type ProfileMode } from '@/lib/profile';
 import { drawFrame, type LogoImages } from '@/lib/frame';
 import { calculateLayout, type FrameLayout } from '@/lib/layout';
 import { loadLogo } from '@/lib/logo';
 import type { PresetData } from '@/lib/models';
 import { clearLogoCache, readPresets, selectedLogoOrThrow } from '@/lib/presets-repo';
 import { createPreviewThumbnail } from '@/lib/preview-thumbnail';
-import { changeStripDesign, deriveSlots, refreshStripDesign, isDefaultExposureSpec, LOGO_KEYS, parseExposureSpec, type ExposureSpecChoice, type FrameSlots, type LogoKey, type LogoOverride, type SlotOverrides, type TextSlot } from '@/lib/slots';
+import { changeStripDesign, deriveSlots, initialSlotOverrides, refreshStripDesign, isDefaultExposureSpec, LOGO_KEYS, parseExposureSpec, type ExposureSpecChoice, type FrameSlots, type LogoKey, type LogoOverride, type SlotOverrides, type TextSlot } from '@/lib/slots';
 import { resolveStripDesign, stripDesignChoices, type StripDesign } from '@/lib/strip-design';
 import { readStripDesigns } from '@/lib/strip-designs-repo';
 import { createClient } from '@/lib/supabase/browser';
@@ -124,7 +124,9 @@ function FramePreview({ image, transform, canvasRef, slots, logos, overrides, ha
   </VStack>;
 }
 
-function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, homeHref }: { onSignOut: () => void; initialAlbum: OwnerInitialAlbum | null; initialView: AlbumViewMode; defaultPhotographer: string; homeHref: string }) {
+// profileMode: 프로필 필름/디지털 — digital이면 필름 선택을 숨기고 새 편집을 디지털 띠 구성으로 시작한다
+function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, homeHref, profileMode }: { onSignOut: () => void; initialAlbum: OwnerInitialAlbum | null; initialView: AlbumViewMode; defaultPhotographer: string; homeHref: string; profileMode: ProfileMode }) {
+  const digital = profileMode === 'digital';
   const [presets, setPresets] = useState<PresetData>(emptyPresets);
   const [failedLogoIds, setFailedLogoIds] = useState<string[]>([]);
   const [presetsLoading, setPresetsLoading] = useState(true);
@@ -139,7 +141,7 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
   const [aperture, setAperture] = useState('');
   const [shutter, setShutter] = useState('');
   const [photographer, setPhotographer] = useState(defaultPhotographer);
-  const [overrides, setOverrides] = useState<SlotOverrides>({});
+  const [overrides, setOverrides] = useState<SlotOverrides>(() => initialSlotOverrides(profileMode));
   // 이번 편집에서 손으로 고친 칸 — 고친 칸은 모든 장에 공통, 안 고친 칸은 장마다 EXIF(있으면)
   const [touched, setTouched] = useState<ReadonlySet<TouchedField>>(() => new Set());
   const touchedRef = useRef<ReadonlySet<TouchedField>>(touched);
@@ -198,7 +200,7 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
   const activeLogos = useMemo<LogoImages>(() => new Map(logoIds.flatMap((id) => { const image = loadedLogos.get(id); return image ? [[id, image] as const] : []; })), [logoIds, loadedLogos]);
   const design = resolveStripDesign(overrides);
   // 띠 구성 선택지: 내장 디자인 + 내 디자인(스냅숏이 최신본과 다르면 저장된 버전·최신본 둘 다, 지워진 프리셋의 스냅숏도)
-  const designChoices = stripDesignChoices(design, myDesigns);
+  const designChoices = stripDesignChoices(design, myDesigns, profileMode);
   function inputsFor(item: { exif?: PhotoExif } | undefined): AlbumInputs { return photoInputs(commonInputs, touched, item?.exif, presets.cameras); }
   function slotsFor(item: { exif?: PhotoExif } | undefined): FrameSlots {
     const photoValues = inputsFor(item);
@@ -333,12 +335,12 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
     photoSequence.current += 1;
     photo?.image.removeAttribute('src'); replacePhotos([]); setPhotoLoading(false); savedSnapshot.current = null; batchSaved.current.clear();
     setDate(null); setCameraId('none'); setFilmId('none'); setIso(''); setAperture(''); setShutter('');
-    setPhotographer(defaultPhotographer); setOverrides({}); clearTouched(); setExifReading(false); setLoadedLogos(new Map()); setDragging(false); setMessage('');
+    setPhotographer(defaultPhotographer); setOverrides(initialSlotOverrides(profileMode)); clearTouched(); setExifReading(false); setLoadedLogos(new Map()); setDragging(false); setMessage('');
     setSaveOpen(false); setSavePreview(null); setAlbumPlaceholder(null); setPresetsOpen(false);
   }
   function openNewEditor() {
     resetEditor();
-    const defaults: AlbumInputs = { date: localToday(), cameraId: 'none', filmId: 'none', iso: '', aperture: '', shutter: '', photographer: defaultPhotographer, overrides: {} };
+    const defaults: AlbumInputs = { date: localToday(), cameraId: 'none', filmId: 'none', iso: '', aperture: '', shutter: '', photographer: defaultPhotographer, overrides: initialSlotOverrides(profileMode) };
     savedSnapshot.current = editorBatchSnapshot([], defaults, deriveSlots(defaults, defaults.overrides));
     setEditorOpen(true);
   }
@@ -557,7 +559,8 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
             <FloatingField hasValue={Boolean(shown.date)} isDate><DateInput size="lg" label="촬영 날짜" value={(shown.date || undefined) as ISODateString | undefined} onChange={(value) => { setDate(value ?? ''); touch('date'); }} hasClear /></FloatingField>
             <FloatingField hasValue={shown.cameraId !== 'none'}><Selector size="lg" label="카메라" isDisabled={presetsLoading} isLoading={presetsLoading} value={shown.cameraId} onChange={(value) => { setCameraId(value); touch('camera'); }} options={[{ value: 'none', label: '선택 안 함' }, ...presets.cameras.map((item) => ({ value: item.id, label: `${item.brand} ${item.model}` }))]} /></FloatingField>
             {cameraSuggestion && <HStack><ActionButton label="이 카메라로 프리셋 만들기" size="sm" variant="ghost" isDisabled={albumBusy || albumOpening} onClick={() => openCameraPreset(cameraSuggestion)} /></HStack>}
-            <FloatingField hasValue={filmId !== 'none'}><Selector size="lg" label="필름" isDisabled={presetsLoading} isLoading={presetsLoading} value={filmId} onChange={chooseFilm} options={[{ value: 'none', label: '선택 안 함' }, ...presets.films.map((item) => ({ value: item.id, label: `${item.brand} ${item.name} · ISO ${item.iso}` }))]} /></FloatingField>
+            {/* 디지털 모드는 필름 프리셋을 고르지 않는다 — 필름 자리는 EXIF 필름 시뮬레이션이나 띠에서 직접 고친 글자 */}
+            {!digital && <FloatingField hasValue={filmId !== 'none'}><Selector size="lg" label="필름" isDisabled={presetsLoading} isLoading={presetsLoading} value={filmId} onChange={chooseFilm} options={[{ value: 'none', label: '선택 안 함' }, ...presets.films.map((item) => ({ value: item.id, label: `${item.brand} ${item.name} · ISO ${item.iso}` }))]} /></FloatingField>}
             <FloatingField hasValue={Boolean(shown.iso)}><TextInput size="lg" label="ISO" value={shown.iso} onChange={(value) => { setIso(value); touch('iso'); }} inputMode="numeric" placeholder="예: 100" /></FloatingField>
             {camera?.autoExposure
               ? <Grid className="form-row exposure-spec-row">{(['aperture', 'shutter'] as const).map((key) => {
@@ -577,7 +580,7 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
       <AlertDialog isOpen={Boolean(pendingOpenId) || pendingClose} onOpenChange={(open) => { if (!open) { setPendingClose(false); decideOpen(false); } }} title={pendingClose ? '편집기 닫기' : '사진 열기'} description="저장하지 않은 편집 내용이 사라집니다." actionLabel={pendingClose ? '닫기' : '열기'} cancelLabel="취소" onAction={() => { if (pendingClose) { setPendingClose(false); closeEditor(); } else decideOpen(true); }} />
     </Dialog>
     {/* 헤더와 편집기 양쪽에서 여는 프리셋 관리 — 편집기 밖에 두어 단독으로도 열린다 */}
-    <PresetsDialog key={presetsSession} cameraPrefill={cameraPrefill} isOpen={presetsOpen} onOpenChange={setPresetsOpen} data={presets} loading={presetsLoading} onDataChange={updatePresets} designs={myDesigns} onDesignsChange={setMyDesigns} onDesignSaved={(saved) => setOverrides((previous) => refreshStripDesign(previous, saved))} photographer={defaultPhotographer} />
+    <PresetsDialog key={presetsSession} cameraPrefill={cameraPrefill} isOpen={presetsOpen} onOpenChange={setPresetsOpen} data={presets} loading={presetsLoading} onDataChange={updatePresets} designs={myDesigns} onDesignsChange={setMyDesigns} onDesignSaved={(saved) => setOverrides((previous) => refreshStripDesign(previous, saved))} photographer={defaultPhotographer} mode={profileMode} />
     {!editorOpen && saveProgress && <div className="album-save-progress" role="status" aria-live="polite"><ProgressBar label={saveProgress.label} value={saveProgress.percent} hasValueLabel={!saveProgress.done && saveProgress.percent !== undefined} isIndeterminate={saveProgress.percent === undefined} variant={saveProgress.done ? 'success' : 'accent'} /></div>}
   </VStack>;
 }
@@ -637,7 +640,7 @@ export function HomeClient({ initial, initialView, coverAssets }: { initial: Hom
     {covers.length > 0 && <CoverLanding covers={covers} assets={coverAssets} />}
     <div id="album">
       {authenticated
-        ? <Editor initialAlbum={ownerInitial} initialView={initialView} defaultPhotographer={initial.mode === 'owner' ? initial.photographer : ''} homeHref={pagePath} onSignOut={() => { clearLogoCache(); setAuthenticated(false); setAuthMessage(''); }} />
+        ? <Editor initialAlbum={ownerInitial} initialView={initialView} defaultPhotographer={initial.mode === 'owner' ? initial.photographer : ''} profileMode={initial.mode === 'owner' ? initial.profileMode : 'film'} homeHref={pagePath} onSignOut={() => { clearLogoCache(); setAuthenticated(false); setAuthMessage(''); }} />
         // 비로그인·허용되지 않은 계정·다른 허용 계정은 이 페이지 주인의 공개 사진만 보는 게스트 앨범
         : <GuestAlbum slug={page.slug} homeHref={pagePath} onSignIn={signIn} viewer={viewer} onSignOut={() => setViewer(null)} authMessage={authMessage} initial={guestInitial} />}
     </div>

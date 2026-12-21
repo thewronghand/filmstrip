@@ -1,5 +1,6 @@
 // 첫 화면 서버 렌더가 클라이언트에 넘기는 초기값(직렬화 가능한 값만). 서버·브라우저 공용 순수 모듈.
 import type { AlbumItem } from '@/lib/album-gallery';
+import type { ProfileMode } from '@/lib/profile';
 import type { PublicAlbumItem } from '@/lib/public-album';
 
 /** 게스트 첫 페이지. urls는 사진 id → 썸네일 서명 URL(서명 실패한 사진은 빠지고 브라우저가 다시 받는다). */
@@ -13,13 +14,13 @@ export interface AlbumPageInfo { slug: string | null; isHome: boolean; /** 홈 �
 export interface AlbumViewer { myAlbumHref: string | null }
 
 // album이 null이면 서버 조회가 실패한 것 — 브라우저가 지금처럼 API로 다시 받는다.
-// owner: 이 페이지 주인이 로그인함(photographer는 그 프로필의 촬영자 기본값). guest: 비로그인·허용 안 된 계정·다른 허용 계정(viewer).
+// owner: 이 페이지 주인이 로그인함(photographer는 그 프로필의 촬영자 기본값, profileMode는 그 프로필의 필름/디지털). guest: 비로그인·허용 안 된 계정·다른 허용 계정(viewer).
 export type HomeInitial =
-  | { mode: 'owner'; page: AlbumPageInfo; photographer: string; album: OwnerInitialAlbum | null }
+  | { mode: 'owner'; page: AlbumPageInfo; photographer: string; profileMode: ProfileMode; album: OwnerInitialAlbum | null }
   | { mode: 'guest'; page: AlbumPageInfo; authMessage: string; viewer: AlbumViewer | null; album: GuestInitialAlbum | null };
 
 /** 로그인한 허용 계정 자기 프로필(RLS로 읽은 자기 행). */
-export interface OwnProfile { slug: string; photographer: string; isHome: boolean }
+export interface OwnProfile { slug: string; photographer: string; isHome: boolean; mode: ProfileMode }
 
 /** 이 페이지의 주인인지: slug가 같거나, `/` 페이지이고 자기 프로필이 홈 프로필일 때. */
 export function ownsAlbumPage(own: OwnProfile | null, page: AlbumPageInfo): boolean {

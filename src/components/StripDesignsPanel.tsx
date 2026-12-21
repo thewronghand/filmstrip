@@ -15,7 +15,8 @@ import { StripDesignEditor } from '@/components/StripDesignEditor';
 import { StripDesignPreview } from '@/components/StripDesignPreview';
 import { describeError } from '@/lib/errors';
 import type { Camera, Film, StoredLogo } from '@/lib/models';
-import { BUILTIN_STRIP_DESIGN_LIST, DEFAULT_STRIP_DESIGN, isBuiltinDesignId, type StripDesign } from '@/lib/strip-design';
+import type { ProfileMode } from '@/lib/profile';
+import { builtinStripDesigns, defaultStripDesign, isBuiltinDesignId, type StripDesign } from '@/lib/strip-design';
 import { duplicateStripDesign, isStripDesignDirty } from '@/lib/strip-design-edit';
 import { deleteStripDesign, readStripDesigns, saveStripDesign } from '@/lib/strip-designs-repo';
 
@@ -23,6 +24,8 @@ interface Props {
   designs: StripDesign[];
   /** 확인 화면의 촬영자 이름 처음 값(프로필 기본값) */
   photographer?: string;
+  /** 프로필 필름/디지털 — 내장 목록·처음 고른 디자인·확인 화면 테스트 값이 달라진다 */
+  mode?: ProfileMode;
   /** 0006 테이블이 있는지 — 없으면 내장만 보이고 복제·저장을 막는다 */
   available: boolean;
   cameras: Camera[];
@@ -42,8 +45,9 @@ export function selectionDirty(selection: DesignSelection): boolean {
   return !isBuiltinDesignId(selection.shown.id) && isStripDesignDirty(selection.shown, selection.saved);
 }
 
-export function StripDesignsPanel({ designs, available, cameras, films, logos, onDesignsChange, onDesignSaved, onDirtyChange, photographer = '' }: Props) {
-  const [selection, setSelection] = useState<DesignSelection>(() => selectDesign(DEFAULT_STRIP_DESIGN));
+export function StripDesignsPanel({ designs, available, cameras, films, logos, onDesignsChange, onDesignSaved, onDirtyChange, photographer = '', mode = 'film' }: Props) {
+  const fallback = defaultStripDesign(mode);
+  const [selection, setSelection] = useState<DesignSelection>(() => selectDesign(fallback));
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<StripDesign | null>(null);
@@ -73,13 +77,13 @@ export function StripDesignsPanel({ designs, available, cameras, films, logos, o
     setWorking(true); setError('');
     try {
       await deleteStripDesign(target.id);
-      if (shown.id === target.id) setSelection(selectDesign(DEFAULT_STRIP_DESIGN));
+      if (shown.id === target.id) setSelection(selectDesign(fallback));
       await refresh();
       toast({ body: '띠 디자인을 삭제했습니다.', uniqueID: 'strip-design-delete' });
     } catch (failure) { setError(describeError(failure)); }
     finally { setWorking(false); setDeleteTarget(null); }
   }
-  function cancel() { setSelection(saved ? selectDesign(saved) : selectDesign(DEFAULT_STRIP_DESIGN)); setError(''); }
+  function cancel() { setSelection(saved ? selectDesign(saved) : selectDesign(fallback)); setError(''); }
   function item(design: StripDesign) {
     const builtin = isBuiltinDesignId(design.id);
     const current = design.id === shown.id;
@@ -96,14 +100,14 @@ export function StripDesignsPanel({ designs, available, cameras, films, logos, o
     <VStack className="design-list" gap={2}>
       {!available && <Text as="p" type="supporting">DB 업데이트 전이라 내장 디자인만 쓸 수 있습니다.</Text>}
       <ul className="design-items">
-        {BUILTIN_STRIP_DESIGN_LIST.map(item)}
+        {builtinStripDesigns(mode).map(item)}
         {designs.map(item)}
         {unsavedNew && <HStack as="li" className="design-item"><Text as="span" weight="semibold">{`${shown.name || '이름 없는 디자인'} (저장 안 됨)`}</Text></HStack>}
       </ul>
     </VStack>
     <VStack className="design-workspace" gap={4}>
       {/* 칩을 바꾸면 바로 결과가 보이게 미리보기를 위에 고정한다 */}
-      <div className="design-preview-sticky"><StripDesignPreview design={shown} cameras={cameras} films={films} logos={logos} photographer={photographer} /></div>
+      <div className="design-preview-sticky"><StripDesignPreview design={shown} cameras={cameras} films={films} logos={logos} photographer={photographer} mode={mode} /></div>
       <VStack role="status" aria-live="polite">{error && <Banner status="error" title={error} container="section" />}</VStack>
       {readOnly && <HStack className="design-readonly" gap={2}><Text as="p" type="supporting">내장 디자인은 읽기 전용입니다.</Text><ActionButton label="복제해서 편집" variant="primary" size="sm" isDisabled={!available || blocked} onClick={() => setSelection(duplicateSelection(shown, crypto.randomUUID()))} /></HStack>}
       <StripDesignEditor design={shown} isBuiltin={readOnly} readOnly={working} onChange={(next) => setSelection((current) => ({ ...current, shown: next }))} />

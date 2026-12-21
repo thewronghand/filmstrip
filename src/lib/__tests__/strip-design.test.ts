@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_STRIP_DESIGNS, DEFAULT_STRIP_DESIGN, lineLabel, parseStripDesign, resolveStripDesign, stripDesignChoices, stripDesignKey, type StripDesign } from '@/lib/strip-design';
-import { deriveSlots } from '@/lib/slots';
+import { BUILTIN_STRIP_DESIGNS, builtinStripDesigns, DEFAULT_STRIP_DESIGN, defaultStripDesign, isBuiltinDesignId, lineLabel, parseStripDesign, resolveStripDesign, stripDesignChoices, stripDesignKey, type StripDesign } from '@/lib/strip-design';
+import { deriveSlots, initialSlotOverrides } from '@/lib/slots';
 
 const mine: StripDesign = {
   id: 'mine', name: '내 디자인',
@@ -110,5 +110,41 @@ describe('editor design choices', () => {
     // 지워진 프리셋의 스냅숏
     expect(stripDesignChoices(mine, []).at(-1)).toMatchObject({ value: 'mine', label: '내 디자인' });
     expect(stripDesignChoices(BUILTIN_STRIP_DESIGNS.film, []).map((choice) => choice.value)).toEqual(['classic', 'film', 'camera', 'photographer', 'dual-logo']);
+  });
+});
+
+describe('digital mode strip design', () => {
+  const digital = BUILTIN_STRIP_DESIGNS.digital;
+  const input = { date: '2026-12-21', iso: '160', aperture: '2', shutter: '1/250', photographer: 'friend' };
+
+  it('keeps the film-mode built-in list and default as they were', () => {
+    expect(builtinStripDesigns('film').map((design) => design.id)).toEqual(['classic', 'film', 'camera', 'photographer', 'dual-logo']);
+    expect(defaultStripDesign('film')).toBe(DEFAULT_STRIP_DESIGN);
+    expect(initialSlotOverrides('film')).toEqual({});
+    expect(stripDesignChoices(DEFAULT_STRIP_DESIGN, []).map((choice) => choice.value)).toEqual(['classic', 'film', 'camera', 'photographer', 'dual-logo']);
+  });
+
+  it('offers the digital built-in first and starts new edits with it in digital mode', () => {
+    expect(builtinStripDesigns('digital').map((design) => design.id)).toEqual(['digital', 'classic', 'film', 'camera', 'photographer', 'dual-logo']);
+    expect(defaultStripDesign('digital')).toBe(digital);
+    const overrides = initialSlotOverrides('digital');
+    expect(overrides).toEqual({ design: digital, designId: 'digital' });
+    expect(resolveStripDesign(overrides)).toEqual(digital);
+    expect(stripDesignChoices(resolveStripDesign(overrides), [], 'digital')[0]).toMatchObject({ value: 'digital', label: '디지털' });
+    // 읽기 전용 내장이라 내 디자인으로 저장하거나 백업으로 들일 수 없다
+    expect(isBuiltinDesignId('digital')).toBe(true);
+    expect(parseStripDesign(digital)).toEqual(digital);
+  });
+
+  it('puts settings, photographer · date on the left and camera, lens / film simulation on the right', () => {
+    const slots = deriveSlots(input, { ...initialSlotOverrides('digital'), exif: { camera: 'FUJIFILM X-T5', lens: 'XF35mmF1.4 R', film: 'Classic Negative' } });
+    expect([slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight]).toEqual(['ISO160 F2 1/250s', 'Shot by ©friend · 2026.12.21', 'FUJIFILM X-T5', 'XF35mmF1.4 R / Classic Negative']);
+    // 필름 시뮬레이션이 없으면 렌즈만
+    expect(deriveSlots(input, { ...initialSlotOverrides('digital'), exif: { lens: 'XF35mmF1.4 R' } }).bottomRight).toBe('XF35mmF1.4 R');
+    // 좁으면 필름 시뮬레이션이 렌즈보다 먼저 빠진다
+    const priorities = Object.fromEntries(digital.lines.bottomRight.items.map((item) => [item.field, item.priority]));
+    expect(priorities.film).toBeGreaterThan(priorities.lens);
+    // 로고는 카메라 프리셋 로고만(필름 로고로 넘어가지 않음)
+    expect(digital.logos).toEqual([{ source: 'camera', priority: 2 }]);
   });
 });
