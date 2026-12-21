@@ -1,0 +1,26 @@
+/* 003 honmaru — 바탕 위에 NAGOYA 글자 + 세로 띠 실루엣(shape.ts)으로 사진을 잘라 보이고, 아래에 일본어 제목·설명, 맨 아래 촬영 정보.
+   단위는 대지 폭 기준 cqw(대지 높이 = 150cqw). 바탕·글자색은 --honmaru-bg / --honmaru-ink(Cover.tsx). */
+.root { position: absolute; inset: 0; background: var(--honmaru-bg); color: var(--honmaru-ink); font-family: var(--font-cover-honmaru), serif; text-align: center; }
+/* 전역 p·h2 글꼴·색 지정을 덮어 대지 글꼴·색을 물려받게 한다 */
+.root * { font-family: inherit; color: inherit; }
+
+/* 사진 영역: shape.ts의 840×890 좌표가 그대로 늘어나 맞는다(비율 84:89 고정) */
+.shape { position: absolute; left: 8cqw; top: 11cqw; width: 84cqw; height: 89cqw; -webkit-mask-image: var(--honmaru-mask); mask-image: var(--honmaru-mask); -webkit-mask-size: 100% 100%; mask-size: 100% 100%; mask-repeat: no-repeat; }
+.photo { object-fit: cover; }
+
+.title { position: absolute; left: 0; right: 0; top: 106cqw; margin: 0; font-size: 9cqw; font-weight: 800; line-height: 1; letter-spacing: 0.24em; text-indent: 0.24em; }
+.desc { position: absolute; left: 0; right: 0; top: 121cqw; margin: 0; font-size: 2.7cqw; font-weight: 500; line-height: 1.9; letter-spacing: 0.08em; }
+.desc span { display: block; }
+.foot { position: absolute; left: 0; right: 0; bottom: 6cqw; margin: 0; font-family: var(--font-family-body); font-size: 1.6cqw; font-weight: 500; letter-spacing: 0.14em; opacity: 0.8; }
+
+/* 폰(대지 폭 480px 이하): 촬영 정보 줄이 6px대로 작아져 못 읽으므로 키운다(002와 같은 기준) */
+@container (max-width: 480px) { .foot { font-size: 2.2cqw; letter-spacing: 0.08em; } }
+
+/* 등장: 실루엣이 위(글자)부터 아래(띠 끝)로 열리고, 글이 뒤따라 떠오른다. 낱개 속성으로 쓴다(이름 없는 animation 줄임형은 배포 빌드 압축에서 깨짐) */
+.root[data-on] .shape { animation-name: honmaru-open; animation-duration: 1.4s; animation-timing-function: cubic-bezier(0.6, 0, 0.2, 1); animation-fill-mode: both; animation-delay: calc(var(--cover-enter-delay, 0s) + 0.1s); }
+.root[data-on] .title, .root[data-on] .desc, .root[data-on] .foot { animation-name: honmaru-rise; animation-duration: 0.8s; animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1); animation-fill-mode: both; }
+.root[data-on] .title { animation-delay: calc(var(--cover-enter-delay, 0s) + 1.2s); }
+.root[data-on] .desc { animation-delay: calc(var(--cover-enter-delay, 0s) + 1.45s); }
+.root[data-on] .foot { animation-delay: calc(var(--cover-enter-delay, 0s) + 1.7s); }
+@keyframes honmaru-open { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+@keyframes honmaru-rise { from { opacity: 0; transform: translateY(1.2cqw); } to { opacity: 1; transform: none; } }
