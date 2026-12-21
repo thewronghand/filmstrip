@@ -1,4 +1,5 @@
 import { loadImage } from '@/lib/download';
+import { parseExifText } from '@/lib/exif';
 import { editorSnapshot } from '@/lib/album-gallery';
 import { glowColumnAvailable } from '@/lib/album-glow';
 import { createAlbumPlaceholder, placeholderColumnAvailable } from '@/lib/album-placeholder';
@@ -66,17 +67,19 @@ export interface RenderedAlbumImages {
 /**
  * slot_overrides를 정규화한다(옛 데이터·저장 payload 공통).
  * 디자인은 스냅숏(design)으로 — 없거나 깨졌으면 구버전 layout의 내장 디자인, 그것도 없으면 기본. layout 키는 남기지 않는다.
- * transform·exposureSpec은 파싱해 기본값이면 키를 뺀다.
+ * transform·exposureSpec은 파싱해 기본값이면 키를, exif(기종·렌즈·필름 시뮬레이션)는 값이 없으면 키를 뺀다.
  */
 export function normalizeSlotOverrides(overrides: SlotOverrides | null | undefined): SlotOverrides {
-  const { transform, exposureSpec, design, layout, ...rest } = overrides ?? {};
+  const { transform, exposureSpec, design, layout, exif, ...rest } = overrides ?? {};
   const parsed = parsePhotoTransform(transform);
+  const exifText = parseExifText(exif);
   const spec = parseExposureSpec(exposureSpec);
   const resolved = resolveStripDesign({ design, layout });
   return {
     ...rest, design: resolved, designId: resolved.id,
     ...(isDefaultTransform(parsed) ? {} : { transform: parsed }),
     ...(isDefaultExposureSpec(spec) ? {} : { exposureSpec: spec }),
+    ...(exifText ? { exif: exifText } : {}),
   };
 }
 

@@ -114,7 +114,7 @@ export function editorSnapshot(original: Blob | null, inputs: AlbumInputs, slots
   const logoKey = (logo: LogoOverride | undefined) => [logo?.kind, logo?.kind === 'source' ? logo.source : logo?.kind === 'text' ? logo.text : null];
   // 디자인은 스냅숏 내용까지 비교한다(같은 ID라도 내용이 다르면 변경)
   const design = resolveStripDesign(overrides);
-  return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, stripDesignKey(design), overrides.designId ?? design.id, overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, ...logoKey(overrides.logo), ...logoKey(overrides.logo2), slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, slots.logo, slots.logo2 ?? null, transformKey(overrides.transform), exposureSpecKey(overrides.exposureSpec)]) };
+  return { original, inputs: JSON.stringify([date, cameraId, filmId, iso, aperture, shutter, photographer, stripDesignKey(design), overrides.designId ?? design.id, overrides.topLeft, overrides.bottomLeft, overrides.topRight, overrides.bottomRight, ...logoKey(overrides.logo), ...logoKey(overrides.logo2), slots.topLeft, slots.bottomLeft, slots.topRight, slots.bottomRight, slots.logo, slots.logo2 ?? null, transformKey(overrides.transform), exposureSpecKey(overrides.exposureSpec), overrides.exif?.camera ?? null, overrides.exif?.lens ?? null, overrides.exif?.film ?? null]) };
 }
 export function editorBatchSnapshot(originals: readonly Blob[], inputs: AlbumInputs, slots: FrameSlots, transforms: readonly (PhotoTransform | undefined)[] = []): EditorSnapshot {
   return { ...editorSnapshot(originals[0] ?? null, inputs, slots), originals: [...originals], transforms: originals.map((_, index) => transformKey(transforms[index])) };
