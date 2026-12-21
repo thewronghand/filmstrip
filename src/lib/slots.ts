@@ -18,8 +18,10 @@ export const DEFAULT_EXPOSURE_SPEC: ExposureSpecChoice = { aperture: true, shutt
 /**
  * design은 사진에 남기는 디자인 스냅숏, designId는 고른 프리셋 ID(참고용). layout은 구버전 사진의 띠 구성 ID(읽기 전용 호환).
  */
+/** 사진 EXIF에서 읽은 띠 텍스트(편집기 입력 칸 없음). 렌즈는 카메라 프리셋 렌즈보다 우선, 기종·필름 시뮬레이션은 카메라·필름 프리셋이 없을 때만 쓴다. */
+export interface ExifText { camera?: string; lens?: string; film?: string }
 export type SlotOverrides = Partial<Record<TextSlot, string>> & Partial<Record<LogoKey, LogoOverride>> & {
-  design?: StripDesign; designId?: string; layout?: LegacyLayoutId; transform?: PhotoTransform; exposureSpec?: ExposureSpecChoice;
+  design?: StripDesign; designId?: string; layout?: LegacyLayoutId; transform?: PhotoTransform; exposureSpec?: ExposureSpecChoice; exif?: ExifText;
 };
 /** 맞춤(fit) 계산용 줄 요소. manual이면 직접 고친 줄이라 parts가 비고 자동으로 빼지 않는다. */
 export interface LinePart { field: StripField; text: string; priority: StripPriority }
@@ -170,9 +172,9 @@ export function deriveSlots(input: FrameInputs, overrides: SlotOverrides = {}): 
   const design = resolveStripDesign(overrides);
   const fields: Record<StripField, string> = {
     settings, photographer: photographer ? `Shot by ©${photographer}` : '', date,
-    camera: [input.camera?.brand, input.camera?.model].filter(Boolean).join(' '),
-    lens: input.camera?.lens ?? '',
-    film: input.film ? `${input.film.brand} ${input.film.name}`.trim() : '',
+    camera: input.camera ? [input.camera.brand, input.camera.model].filter(Boolean).join(' ') : overrides.exif?.camera?.trim() ?? '',
+    lens: overrides.exif?.lens?.trim() || (input.camera?.lens ?? ''),
+    film: input.film ? `${input.film.brand} ${input.film.name}`.trim() : overrides.exif?.film?.trim() ?? '',
     iso: normalizedIso,
   };
   const lines = {} as Record<TextSlot, LineParts>;
