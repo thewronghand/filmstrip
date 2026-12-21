@@ -37,7 +37,7 @@ import { PresetsDialog, type CameraPrefill } from '@/components/PresetsDialog';
 import { SavePopover, type PreparedSave, type SavePhoto } from '@/components/SavePopover';
 import { StripEditor } from '@/components/StripEditor';
 import { describeError } from '@/lib/errors';
-import { matchCameraPreset, photoInputs, touchedExifKey, withoutExifText, type PhotoExif, type TouchedField } from '@/lib/exif';
+import { matchCameraPreset, photoInputs, touchedExifKey, touchedForNewBatch, withoutExifText, type PhotoExif, type TouchedField } from '@/lib/exif';
 import { readPhotosExif } from '@/lib/exif-read';
 import { loadAlbumPhoto, prepareAlbumPhoto, saveAlbumPhoto, type AlbumInputs } from '@/lib/album';
 import { editorBatchSnapshot, hasUnsavedEdits, isAlbumPhotoCurrent, markAlbumPhotoSaved, openedAlbumState, updateAlbumPhotoPublic, withPhotoTransform, type EditorSnapshot, type AlbumItem } from '@/lib/album-gallery';
@@ -51,7 +51,7 @@ import { LOGIN_NEXT_COOKIE, LOGIN_NEXT_MAX_AGE } from '@/lib/profile';
 import { drawFrame, type LogoImages } from '@/lib/frame';
 import { calculateLayout, type FrameLayout } from '@/lib/layout';
 import { loadLogo } from '@/lib/logo';
-import type { Camera, PresetData } from '@/lib/models';
+import type { PresetData } from '@/lib/models';
 import { clearLogoCache, readPresets, selectedLogoOrThrow } from '@/lib/presets-repo';
 import { createPreviewThumbnail } from '@/lib/preview-thumbnail';
 import { changeStripDesign, deriveSlots, refreshStripDesign, isDefaultExposureSpec, LOGO_KEYS, parseExposureSpec, type ExposureSpecChoice, type FrameSlots, type LogoKey, type LogoOverride, type SlotOverrides, type TextSlot } from '@/lib/slots';
@@ -144,6 +144,7 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
   const [touched, setTouched] = useState<ReadonlySet<TouchedField>>(() => new Set());
   const touchedRef = useRef<ReadonlySet<TouchedField>>(touched);
   const [cameraPrefill, setCameraPrefill] = useState<CameraPrefill | null>(null);
+  const [exifReading, setExifReading] = useState(false);
   const [presetsSession, setPresetsSession] = useState(0);
   const [photos, setPhotos] = useState<EditorPhoto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -160,6 +161,10 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
   const [saveOpen, setSaveOpen] = useState(false);
   const [savePreview, setSavePreview] = useState<{ src: string; width: string; name: string; dimensions: string } | null>(null);
   const [albumBusy, setAlbumBusy] = useState(false);
+  // EXIF를 읽는 동안 저장이 시작됐는지 await 뒤에 다시 확인하려고 최신 값을 둔다
+  const albumBusyRef = useRef(false);
+  const saveOpenRef = useRef(false);
+  useEffect(() => { albumBusyRef.current = albumBusy; saveOpenRef.current = saveOpen; }, [albumBusy, saveOpen]);
   const [albumOpening, setAlbumOpening] = useState(false);
   const [albumPlaceholder, setAlbumPlaceholder] = useState<AlbumPlaceholder | null>(null);
   // 원본 미리보기가 처음 그려지면 대기 화면(로딩 효과)은 더 쓰지 않는다(다시 열 때 옛 대기 화면이 보이지 않게)
@@ -178,13 +183,14 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
   const pendingOpenDecision = useRef<((open: boolean) => void) | null>(null);
   const changeSequence = useRef(0);
   const toast = useToast();
-  const camera = presets.cameras.find((item) => item.id === cameraId);
   const film = presets.films.find((item) => item.id === filmId);
   // 편집기 공통 값. 장마다 저장·렌더하는 값은 이 공통 값에 그 장의 EXIF를 합친 것(photoInputs)
   const commonInputs: AlbumInputs = { date, cameraId, filmId, iso, aperture, shutter, photographer, overrides };
   const selectedExif = photos.find((item) => item.id === selectedId)?.exif;
   // 입력 칸과 미리보기는 지금 선택된 장의 값
-  const shown = useMemo(() => photoInputs({ date, cameraId, filmId, iso, aperture, shutter, photographer, overrides }, touched, selectedExif), [date, cameraId, filmId, iso, aperture, shutter, photographer, overrides, touched, selectedExif]);
+  const shown = useMemo(() => photoInputs({ date, cameraId, filmId, iso, aperture, shutter, photographer, overrides }, touched, selectedExif, presets.cameras), [date, cameraId, filmId, iso, aperture, shutter, photographer, overrides, touched, selectedExif, presets.cameras]);
+  // 카메라도 장마다(손으로 고르지 않았으면 그 장의 EXIF와 맞는 프리셋) — 입력 칸은 선택된 장의 카메라
+  const camera = presets.cameras.find((item) => item.id === shown.cameraId);
   const slots = useMemo(() => deriveSlots({ ...shown, camera, film }, shown.overrides), [shown, camera, film]);
   // 로고 칸이 둘이면 두 로고를 모두 불러온다
   const logoIdsKey = [...new Set(LOGO_KEYS.flatMap((key) => { const slot = slots[key]; return slot?.kind === 'image' ? [slot.logoId] : []; }))].join('\n');
@@ -193,8 +199,11 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
   const design = resolveStripDesign(overrides);
   // 띠 구성 선택지: 내장 디자인 + 내 디자인(스냅숏이 최신본과 다르면 저장된 버전·최신본 둘 다, 지워진 프리셋의 스냅숏도)
   const designChoices = stripDesignChoices(design, myDesigns);
-  function inputsFor(item: { exif?: PhotoExif } | undefined): AlbumInputs { return photoInputs(commonInputs, touched, item?.exif); }
-  function slotsFor(item: { exif?: PhotoExif } | undefined): FrameSlots { const photoValues = inputsFor(item); return deriveSlots({ ...photoValues, camera, film }, photoValues.overrides); }
+  function inputsFor(item: { exif?: PhotoExif } | undefined): AlbumInputs { return photoInputs(commonInputs, touched, item?.exif, presets.cameras); }
+  function slotsFor(item: { exif?: PhotoExif } | undefined): FrameSlots {
+    const photoValues = inputsFor(item);
+    return deriveSlots({ ...photoValues, camera: presets.cameras.find((entry) => entry.id === photoValues.cameraId), film }, photoValues.overrides);
+  }
   // 묶음 비교는 공통 값 기준 — 장별 EXIF는 원본에 딸려 있어 원본 비교로 충분하고, 고친 칸 중 EXIF를 덮는 칸만 덧붙인다
   function batchSnapshotOf(items: readonly EditorPhoto[]): EditorSnapshot {
     const base = editorBatchSnapshot(items.map((item) => item.original), commonInputs, items.length ? slotsFor(items[0]) : slots, items.map((item) => item.transform));
@@ -206,15 +215,14 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
   const selectedTransform = photos.find((item) => item.id === selectedId)?.transform ?? DEFAULT_TRANSFORM;
   const albumPhotoId = photos.length === 1 ? photos[0].albumId : null;
   const savePhotos = photos.map((item) => ({ ...item, albumSaved: isAlbumPhotoCurrent(item, inputsFor(item), slotsFor(item)) }));
-  // EXIF 카메라(첫 장)와 같은 프리셋이 없으면 만들기를 제안한다(자동으로 만들지 않음)
-  const firstExif = photos[0]?.exif;
-  const cameraSuggestion: CameraPrefill | null = !presetsLoading && !touched.has('camera') && firstExif?.make && firstExif.model && !matchCameraPreset(presets.cameras, firstExif)
-    ? { brand: firstExif.make, model: firstExif.model, lens: firstExif.lens ?? '' } : null;
+  // 선택된 장의 EXIF 카메라와 같은 프리셋이 없으면 만들기를 제안한다(자동으로 만들지 않음)
+  const cameraSuggestion: CameraPrefill | null = !presetsLoading && !touched.has('camera') && selectedExif?.make && selectedExif.model && !matchCameraPreset(presets.cameras, selectedExif)
+    ? { brand: selectedExif.make, model: selectedExif.model, lens: selectedExif.lens ?? '' } : null;
   const handleAlbumChange = useCallback((sequence: number) => setAlbumChanges((previous) => previous.filter((change) => change.sequence !== sequence)), []);
 
   useEffect(() => {
     let cancelled = false;
-    readPresets().then((data) => { if (!cancelled) { setPresets(data); setFailedLogoIds(data.failedLogoIds); setPresetsLoading(false); const match = touchedRef.current.has('camera') ? undefined : matchCameraPreset(data.cameras, photosRef.current[0]?.exif); if (match) setCameraId(match.id); } }).catch(() => { if (!cancelled) { setPresetsError('프리셋을 불러오지 못했습니다.'); setPresetsLoading(false); } });
+    readPresets().then((data) => { if (!cancelled) { setPresets(data); setFailedLogoIds(data.failedLogoIds); setPresetsLoading(false); } }).catch(() => { if (!cancelled) { setPresetsError('프리셋을 불러오지 못했습니다.'); setPresetsLoading(false); } });
     // 내 디자인을 못 읽어도 내장 디자인으로 계속 쓴다
     readStripDesigns().then((designs) => { if (!cancelled) setMyDesigns(designs); }).catch(() => { if (!cancelled) setMyDesigns([]); });
     return () => { cancelled = true; };
@@ -317,8 +325,6 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
     setPresets(data); setPresetsError('');
     setFailedLogoIds('failedLogoIds' in data && Array.isArray(data.failedLogoIds) ? data.failedLogoIds.filter((id): id is string => typeof id === 'string') : []);
     setCameraId((id) => id === 'none' || data.cameras.some((item) => item.id === id) ? id : 'none');
-    // '이 카메라로 프리셋 만들기'로 만든 프리셋이면 바로 고른다
-    selectExifCamera(data.cameras, photosRef.current[0]?.exif);
     setFilmId((id) => id === 'none' || data.films.some((item) => item.id === id) ? id : 'none');
     // 백업 복원으로 내 디자인이 바뀌었을 수 있다
     readStripDesigns().then(setMyDesigns).catch(() => {});
@@ -327,7 +333,7 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
     photoSequence.current += 1;
     photo?.image.removeAttribute('src'); replacePhotos([]); setPhotoLoading(false); savedSnapshot.current = null; batchSaved.current.clear();
     setDate(null); setCameraId('none'); setFilmId('none'); setIso(''); setAperture(''); setShutter('');
-    setPhotographer(defaultPhotographer); setOverrides({}); clearTouched(); setLoadedLogos(new Map()); setDragging(false); setMessage('');
+    setPhotographer(defaultPhotographer); setOverrides({}); clearTouched(); setExifReading(false); setLoadedLogos(new Map()); setDragging(false); setMessage('');
     setSaveOpen(false); setSavePreview(null); setAlbumPlaceholder(null); setPresetsOpen(false);
   }
   function openNewEditor() {
@@ -389,22 +395,20 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
       if (!confirmed) return;
     }
     const sequence = ++photoSequence.current;
-    // EXIF는 브라우저 안에서만 읽는다. 없는 사진(필름 스캔본)은 undefined라 편집기 값이 그대로 쓰인다
-    const exifs = await readPhotosExif(files);
-    if (sequence !== photoSequence.current) return;
+    // EXIF는 브라우저 안에서만 읽는다(읽는 동안 편집기 조작을 막는다). 없는 사진(필름 스캔본)은 undefined라 편집기 값이 그대로 쓰인다
+    setExifReading(true);
+    let exifs: Awaited<ReturnType<typeof readPhotosExif>>;
+    try { exifs = await readPhotosExif(files); }
+    finally { if (sequence === photoSequence.current) setExifReading(false); }
+    if (sequence !== photoSequence.current || albumBusyRef.current || saveOpenRef.current) return;
     setAlbumPlaceholder(null);
     photo?.image.removeAttribute('src');
     const selected = files.map((file, index) => ({ id: crypto.randomUUID(), original: file, name: file.name, albumId: null, newId: crypto.randomUUID(), exif: exifs[index] }));
     replacePhotos(selected); setPhotoLoading(true); batchSaved.current.clear(); setMessage('');
     // 이전 사진의 기종·렌즈·필름 시뮬레이션은 새 사진에 남기지 않는다
     setOverrides(withoutExifText);
-    selectExifCamera(presets.cameras, exifs[0]);
-  }
-  // 카메라는 첫 장의 EXIF로 — 손으로 고르지 않았고 같은 프리셋이 있을 때만
-  function selectExifCamera(cameras: readonly Camera[], exif: PhotoExif | undefined) {
-    if (touchedRef.current.has('camera')) return;
-    const match = matchCameraPreset(cameras, exif);
-    if (match) setCameraId(match.id);
+    // EXIF 사진 묶음이면 장마다 자기 EXIF를 쓰도록 날짜·ISO·조리개·셔터의 '고침'을 지운다(필름 스캔본 묶음은 그대로 이어 쓴다)
+    touchedRef.current = touchedForNewBatch(touchedRef.current, exifs); setTouched(touchedRef.current);
   }
   function openCameraPreset(prefill: CameraPrefill) {
     setCameraPrefill(prefill); setPresetsSession((value) => value + 1); setPresetsOpen(true);
@@ -436,13 +440,17 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
   async function prepareSave(item: SavePhoto): Promise<PreparedSave> {
     await thumbnailWork.current;
     const logos = new Map<string, HTMLImageElement>();
-    for (const id of logoIds) {
+    // 장마다 카메라가 다를 수 있어 그 장의 띠에 필요한 로고를 불러온다
+    const source = photosRef.current.find((photo) => photo.id === item.id);
+    if (!source) throw new Error('사진을 찾을 수 없습니다.');
+    const itemSlots = slotsFor(source);
+    const itemLogoIds = [...new Set(LOGO_KEYS.flatMap((key) => { const slot = itemSlots[key]; return slot?.kind === 'image' ? [slot.logoId] : []; }))];
+    for (const id of itemLogoIds) {
       const stored = selectedLogoOrThrow(id, presets, failedLogoIds);
       if (stored) logos.set(id, await loadLogo(stored.blob));
     }
     // 장마다 자기 EXIF(고친 칸은 공통 값)로 렌더한다
-    const source = photosRef.current.find((photo) => photo.id === item.id);
-    return prepareAlbumPhoto(item, withPhotoTransform(inputsFor(source), item.transform), slotsFor(source), logos);
+    return prepareAlbumPhoto(item, withPhotoTransform(inputsFor(source), item.transform), itemSlots, logos);
   }
   async function saveToAlbum(prepared: PreparedSave, isPublic: boolean) {
     const { photo: item, images } = prepared;
@@ -519,8 +527,8 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
       <div className="editor-dialog-content">
       <VStack role="status" aria-live="polite">{(message || presetsError) && <Banner status="error" title={message || presetsError} container="section" />}{!message && !presetsError && logoIds.some((id) => failedLogoIds.includes(id)) && <Banner status="warning" title="로고를 불러오지 못했습니다. 새로고침해 주세요." container="section" />}</VStack>
       {(albumOpening || Boolean(albumPlaceholder && photoLoading)) && <span role="status" className="visually-hidden">사진 불러오는 중...</span>}
-      <div inert={saveOpen || albumBusy || albumOpening || Boolean(albumPlaceholder && photoLoading)}>
-      <FileInput label="사진 선택" isLabelHidden isMultiple ref={fileInput} value={null} accept="image/jpeg,image/png" isDisabled={albumBusy} onChange={(files) => { void choosePhotos(Array.isArray(files) ? files : files ? [files] : []); }} containerClassName="file-picker-control" />
+      <div inert={saveOpen || albumBusy || albumOpening || exifReading || Boolean(albumPlaceholder && photoLoading)}>
+      <FileInput label="사진 선택" isLabelHidden isMultiple ref={fileInput} value={null} accept="image/jpeg,image/png" isDisabled={albumBusy || exifReading} onChange={(files) => { void choosePhotos(Array.isArray(files) ? files : files ? [files] : []); }} containerClassName="file-picker-control" />
       <Grid className="editor-grid">
         <VStack as="section" className="preview-column" aria-label="미리보기">
           <HStack className={`preview-stage ${dragging ? 'is-dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={onDrop}>
@@ -543,7 +551,7 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
           <FormLayout className="form-stack">
             <FloatingField hasValue><Selector size="lg" label="띠 구성" value={design.id} onChange={(value) => { const selected = designChoices.find((item) => item.value === value); if (selected) setOverrides((previous) => changeStripDesign(previous, selected.design)); }} options={designChoices.map(({ value, label }) => ({ value, label }))} /></FloatingField>
             <FloatingField hasValue={Boolean(shown.date)} isDate><DateInput size="lg" label="촬영 날짜" value={(shown.date || undefined) as ISODateString | undefined} onChange={(value) => { setDate(value ?? ''); touch('date'); }} hasClear /></FloatingField>
-            <FloatingField hasValue={cameraId !== 'none'}><Selector size="lg" label="카메라" isDisabled={presetsLoading} isLoading={presetsLoading} value={cameraId} onChange={(value) => { setCameraId(value); touch('camera'); }} options={[{ value: 'none', label: '선택 안 함' }, ...presets.cameras.map((item) => ({ value: item.id, label: `${item.brand} ${item.model}` }))]} /></FloatingField>
+            <FloatingField hasValue={shown.cameraId !== 'none'}><Selector size="lg" label="카메라" isDisabled={presetsLoading} isLoading={presetsLoading} value={shown.cameraId} onChange={(value) => { setCameraId(value); touch('camera'); }} options={[{ value: 'none', label: '선택 안 함' }, ...presets.cameras.map((item) => ({ value: item.id, label: `${item.brand} ${item.model}` }))]} /></FloatingField>
             {cameraSuggestion && <HStack><ActionButton label="이 카메라로 프리셋 만들기" size="sm" variant="ghost" isDisabled={albumBusy || albumOpening} onClick={() => openCameraPreset(cameraSuggestion)} /></HStack>}
             <FloatingField hasValue={filmId !== 'none'}><Selector size="lg" label="필름" isDisabled={presetsLoading} isLoading={presetsLoading} value={filmId} onChange={chooseFilm} options={[{ value: 'none', label: '선택 안 함' }, ...presets.films.map((item) => ({ value: item.id, label: `${item.brand} ${item.name} · ISO ${item.iso}` }))]} /></FloatingField>
             <FloatingField hasValue={Boolean(shown.iso)}><TextInput size="lg" label="ISO" value={shown.iso} onChange={(value) => { setIso(value); touch('iso'); }} inputMode="numeric" placeholder="예: 100" /></FloatingField>
@@ -559,7 +567,7 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
         </VStack>
       </Grid>
       </div>
-      <HStack className="export-bar"><SavePopover disabled={!photo || photoLoading || albumOpening || presetsLoading} photos={savePhotos} overwrite={photos.length > 0 && photos.every((item) => Boolean(item.albumId))} publicAvailable={publicColumnAvailable()} prepare={prepareSave} upload={saveToAlbum} updatePublic={updateAlbumPublic} onOpenChange={saveOpenChange} onAlbumComplete={finishAlbumSave} onError={(error) => setMessage(error == null ? '' : describeError(error, '저장하지 못했습니다. 다시 시도해 주세요.'))} /></HStack>
+      <HStack className="export-bar"><SavePopover disabled={!photo || photoLoading || albumOpening || presetsLoading || exifReading} photos={savePhotos} overwrite={photos.length > 0 && photos.every((item) => Boolean(item.albumId))} publicAvailable={publicColumnAvailable()} prepare={prepareSave} upload={saveToAlbum} updatePublic={updateAlbumPublic} onOpenChange={saveOpenChange} onAlbumComplete={finishAlbumSave} onError={(error) => setMessage(error == null ? '' : describeError(error, '저장하지 못했습니다. 다시 시도해 주세요.'))} /></HStack>
       </div>
       {editorOpen && saveProgress && <div className="album-save-progress" role="status" aria-live="polite"><ProgressBar label={saveProgress.label} value={saveProgress.percent} hasValueLabel={!saveProgress.done && saveProgress.percent !== undefined} isIndeterminate={saveProgress.percent === undefined} variant={saveProgress.done ? 'success' : 'accent'} /></div>}
       <AlertDialog isOpen={Boolean(pendingOpenId) || pendingClose} onOpenChange={(open) => { if (!open) { setPendingClose(false); decideOpen(false); } }} title={pendingClose ? '편집기 닫기' : '사진 열기'} description="저장하지 않은 편집 내용이 사라집니다." actionLabel={pendingClose ? '닫기' : '열기'} cancelLabel="취소" onAction={() => { if (pendingClose) { setPendingClose(false); closeEditor(); } else decideOpen(true); }} />

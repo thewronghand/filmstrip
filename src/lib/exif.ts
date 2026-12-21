@@ -174,9 +174,12 @@ export function fujiFilmSimulation(makerNote: unknown): string | undefined {
   return mode === undefined ? undefined : FILM_MODES[mode];
 }
 
-/** exifr 결과 → 편집기 칸 값. 쓸 값이 하나도 없으면(필름 스캔본 등) undefined */
+/**
+ * exifr 결과 → 편집기 칸 값. 카메라로 찍은 사진(셔터나 조리개 값이 있음)만 쓴다 —
+ * 필름 스캔본도 스캐너(Noritsu·Frontier·Epson·Lightroom)가 제조사·기종·날짜를 남기므로, 노출 값이 없으면 EXIF 전체를 무시한다.
+ */
 export function mapExif(raw: RawExif | null | undefined): PhotoExif | undefined {
-  if (!raw) return undefined;
+  if (!raw || (exifShutter(raw.ExposureTime) === undefined && exifAperture(raw.FNumber) === undefined)) return undefined;
   const make = text(raw.Make);
   const brand = make ? normalizeBrand(make) : undefined;
   const model = text(raw.Model);
@@ -218,17 +221,27 @@ export function parseExifText(value: unknown): ExifText | undefined {
 
 /**
  * 한 장의 입력값 — 사용자가 고친 칸은 편집기 값(전체 공통), 아니면 그 장의 EXIF, EXIF도 없으면 편집기 값.
- * 기종·렌즈·필름 시뮬레이션은 그 장의 EXIF에 있으면 overrides.exif로 넣는다(EXIF가 없는 장은 편집기 값 그대로).
+ * 카메라: 손으로 고르지 않았으면 장마다 그 장의 EXIF와 맞는 프리셋(없으면 프리셋 없이 EXIF 기종 텍스트).
+ * 손으로 골랐으면 모든 장에 그 카메라 — EXIF 기종 텍스트는 쓰지 않고, 프리셋에 렌즈가 있으면 프리셋 렌즈가 EXIF 렌즈보다 우선.
+ * 기종·렌즈·필름 시뮬레이션은 overrides.exif로 넣는다(EXIF가 없는 장은 편집기 값 그대로).
  */
-export function photoInputs(common: AlbumInputs, touched: TouchedFields, exif: PhotoExif | undefined): AlbumInputs {
+export function photoInputs(common: AlbumInputs, touched: TouchedFields, exif: PhotoExif | undefined, cameras: readonly Camera[] = []): AlbumInputs {
   if (!exif) return common;
   const next = { ...common };
   for (const field of EXIF_FIELDS) {
     const value = exif[field];
     if (!touched.has(field) && value !== undefined) next[field] = value;
   }
-  const exifText = parseExifText({ camera: [exif.make, exif.model].filter(Boolean).join(' '), lens: exif.lens, film: exif.film });
-  if (exifText) next.overrides = { ...common.overrides, exif: exifText };
+  const manualCamera = touched.has('camera');
+  if (!manualCamera) next.cameraId = matchCameraPreset(cameras, exif)?.id ?? 'none';
+  const presetLens = manualCamera ? cameras.find((camera) => camera.id === common.cameraId)?.lens.trim() : '';
+  const exifText = parseExifText({
+    camera: manualCamera ? '' : [exif.make, exif.model].filter(Boolean).join(' '),
+    lens: presetLens ? '' : exif.lens,
+    film: exif.film,
+  });
+  const overrides = withoutExifText(common.overrides);
+  next.overrides = exifText ? { ...overrides, exif: exifText } : overrides;
   return next;
 }
 
@@ -245,5 +258,13 @@ export function withoutExifText(overrides: SlotOverrides): SlotOverrides {
  * EXIF 없는 사진(필름 스캔본·앨범에서 연 사진)은 빈 문자열이라 비교가 이전과 같다.
  */
 export function touchedExifKey(touched: TouchedFields, exifs: readonly (PhotoExif | undefined)[]): string {
-  return EXIF_FIELDS.filter((field) => touched.has(field) && exifs.some((exif) => exif?.[field] !== undefined)).join(',');
+  const fields = EXIF_FIELDS.filter((field) => touched.has(field) && exifs.some((exif) => exif?.[field] !== undefined));
+  // 카메라를 손으로 고르면 EXIF 사진의 카메라 결정 방식이 바뀐다
+  return [...fields, ...(touched.has('camera') && exifs.some(Boolean) ? ['camera'] : [])].join(',');
+}
+
+/** 새 묶음에 EXIF 사진이 있으면 EXIF 칸(날짜·ISO·조리개·셔터)의 '고침' 표시를 지워 장마다 자기 EXIF를 쓰게 한다. 카메라 선택은 유지 */
+export function touchedForNewBatch(touched: TouchedFields, exifs: readonly (PhotoExif | undefined)[]): TouchedFields {
+  if (!exifs.some(Boolean)) return touched;
+  return new Set([...touched].filter((field) => field === 'camera'));
 }

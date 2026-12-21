@@ -3,7 +3,7 @@ import { parse } from 'exifr/dist/lite.esm.mjs';
 import type { AlbumInputs } from '@/lib/album';
 import { normalizeSlotOverrides } from '@/lib/album';
 import { editorSnapshot, hasUnsavedEdits } from '@/lib/album-gallery';
-import { exifAperture, exifDate, exifIso, exifShutter, fujiFilmSimulation, mapExif, matchCameraPreset, normalizeBrand, normalizeModel, photoInputs, touchedExifKey, withoutExifText, type PhotoExif, type TouchedField } from '@/lib/exif';
+import { exifAperture, exifDate, exifIso, exifShutter, fujiFilmSimulation, mapExif, matchCameraPreset, normalizeBrand, normalizeModel, photoInputs, touchedExifKey, touchedForNewBatch, withoutExifText, type PhotoExif, type TouchedField } from '@/lib/exif';
 import { EXIF_READ_OPTIONS } from '@/lib/exif-read';
 import type { Camera } from '@/lib/models';
 import { deriveSlots } from '@/lib/slots';
@@ -99,6 +99,12 @@ describe('EXIF 값 → 편집기 칸', () => {
     expect(mapExif({})).toBeUndefined();
     expect(mapExif({ Make: '  ', ExposureTime: 0 })).toBeUndefined();
   });
+  it('노출 값이 없는 EXIF(스캐너가 남긴 것)는 통째로 무시한다', () => {
+    // Frontier 스캐너 스캔본 같은 EXIF — 제조사·기종·날짜만 있다
+    expect(mapExif({ Make: 'FUJI PHOTO FILM CO., LTD.', Model: 'SP-3000', DateTimeOriginal: '2026:11:30 10:00:00', CreateDate: '2026:11:30 10:00:00' })).toBeUndefined();
+    expect(mapExif({ Make: 'NORITSU KOKI', Model: 'EZ Controller', ISO: 100 })).toBeUndefined();
+    expect(mapExif({ Make: 'Canon', Model: 'EOS R6', FNumber: 2.8 })).toMatchObject({ make: 'Canon', aperture: '2.8' });
+  });
   it('mapExif는 칸 형식으로 바꾸고 날짜가 없으면 CreateDate를 쓴다', () => {
     expect(mapExif({ CreateDate: '2023:12:31 10:00:00', ISO: 100, FNumber: 2, ExposureTime: 1 / 1000, Make: 'NIKON CORPORATION', Model: 'NIKON Z 6', LensModel: 'NIKKOR Z 24-70mm f/4 S' })).toEqual({
       date: '2023-12-31', iso: '100', aperture: '2', shutter: '1/1000', make: 'Nikon', model: 'Z 6', lens: 'NIKKOR Z 24-70mm f/4 S',
@@ -133,13 +139,13 @@ describe('제조사·기종 정리와 프리셋 연결', () => {
     { id: 'z6', brand: 'Nikon', model: 'Z 6', lens: '' },
   ];
   it('대소문자·하이픈·브랜드 접두사를 무시하고 맞춘다', () => {
-    expect(matchCameraPreset(cameras, mapExif({ Make: 'FUJIFILM', Model: 'X-T5' }))?.id).toBe('xt5');
-    expect(matchCameraPreset(cameras, mapExif({ Make: 'Canon', Model: 'Canon EOS R6' }))?.id).toBe('r6');
-    expect(matchCameraPreset(cameras, mapExif({ Make: 'NIKON CORPORATION', Model: 'NIKON Z 6' }))?.id).toBe('z6');
+    expect(matchCameraPreset(cameras, mapExif({ Make: 'FUJIFILM', Model: 'X-T5', ExposureTime: 0.01 }))?.id).toBe('xt5');
+    expect(matchCameraPreset(cameras, mapExif({ Make: 'Canon', Model: 'Canon EOS R6', ExposureTime: 0.01 }))?.id).toBe('r6');
+    expect(matchCameraPreset(cameras, mapExif({ Make: 'NIKON CORPORATION', Model: 'NIKON Z 6', ExposureTime: 0.01 }))?.id).toBe('z6');
   });
   it('브랜드가 다르거나 기종이 없으면 맞추지 않는다', () => {
-    expect(matchCameraPreset(cameras, mapExif({ Make: 'Sony', Model: 'X-T5' }))).toBeUndefined();
-    expect(matchCameraPreset(cameras, mapExif({ Make: 'FUJIFILM' }))).toBeUndefined();
+    expect(matchCameraPreset(cameras, mapExif({ Make: 'Sony', Model: 'X-T5', ExposureTime: 0.01 }))).toBeUndefined();
+    expect(matchCameraPreset(cameras, mapExif({ Make: 'FUJIFILM', ExposureTime: 0.01 }))).toBeUndefined();
     expect(matchCameraPreset(cameras, undefined)).toBeUndefined();
   });
 });
@@ -178,7 +184,7 @@ describe('후지 필름 시뮬레이션', () => {
     });
   });
   it('후지가 아닌 카메라는 MakerNote를 해석하지 않는다', () => {
-    expect(mapExif({ Make: 'Canon', Model: 'EOS R6', makerNote: fujiNote({ filmMode: 0x600 }) })?.film).toBeUndefined();
+    expect(mapExif({ Make: 'Canon', Model: 'EOS R6', FNumber: 2, makerNote: fujiNote({ filmMode: 0x600 }) })?.film).toBeUndefined();
   });
   it('exifr로 JPEG를 읽어 칸 값과 필름 시뮬레이션을 얻는다', async () => {
     const raw: unknown = await parse(jpegWithExif(fujiNote({ filmMode: 0x600, saturation: 0 })), EXIF_READ_OPTIONS);
@@ -229,8 +235,43 @@ describe('EXIF와 손으로 고친 칸의 우선순위', () => {
   it('비교 키는 EXIF가 있는 장의 고친 칸만 — 필름 스캔본이면 빈 문자열', () => {
     const touched = new Set<TouchedField>(['iso', 'camera', 'aperture']);
     expect(touchedExifKey(touched, [undefined, undefined])).toBe('');
-    expect(touchedExifKey(touched, [{ iso: '100' }, undefined])).toBe('iso');
-    expect(touchedExifKey(touched, [exifA])).toBe('iso,aperture');
+    expect(touchedExifKey(touched, [{ iso: '100' }, undefined])).toBe('iso,camera');
+    expect(touchedExifKey(touched, [exifA])).toBe('iso,aperture,camera');
+  });
+  it('새 묶음에 EXIF 사진이 있으면 EXIF 칸의 고침 표시를 지우고 카메라 선택은 남긴다', () => {
+    const touched = new Set<TouchedField>(['iso', 'date', 'camera']);
+    expect([...touchedForNewBatch(touched, [exifA, undefined])]).toEqual(['camera']);
+    // 필름 스캔본 묶음은 그대로 이어 쓴다
+    expect(touchedForNewBatch(touched, [undefined])).toBe(touched);
+  });
+  const presets: Camera[] = [
+    { id: 'xe5', brand: 'Fujifilm', model: 'X-E5', lens: '' },
+    { id: 'samurai', brand: 'Kyocera', model: 'Samurai', lens: '25-75mm' },
+  ];
+  const fuji: PhotoExif = { ...exifA, make: 'Fujifilm', model: 'X-E5' };
+  const sony: PhotoExif = { ...exifB, make: 'Sony', model: 'ILCE-7M4', lens: 'FE 35mm F1.8' };
+  it('여러 장: 카메라를 손으로 고르지 않았으면 장마다 자기 EXIF 카메라', () => {
+    const [a, b] = [photoInputs(common, none, fuji, presets), photoInputs(common, none, sony, presets)];
+    expect(a.cameraId).toBe('xe5');
+    expect(b.cameraId).toBe('none');
+    expect(b.overrides.exif?.camera).toBe('Sony ILCE-7M4');
+    const slotsB = deriveSlots(b, b.overrides);
+    expect(slotsB.topRight).toBe('Sony ILCE-7M4');
+    expect(slotsB.logo).toEqual({ kind: 'none' });
+  });
+  it('카메라를 손으로 고르면 모든 장에 그 카메라, 프리셋 렌즈가 EXIF 렌즈보다 우선', () => {
+    const touched = new Set<TouchedField>(['camera']);
+    const chosen = photoInputs({ ...common, cameraId: 'samurai' }, touched, sony, presets);
+    expect(chosen.cameraId).toBe('samurai');
+    expect(chosen.overrides.exif).toBeUndefined();
+    expect(deriveSlots({ ...chosen, camera: presets[1] }, chosen.overrides).bottomRight).toBe('25-75mm');
+    // 고른 프리셋에 렌즈가 없으면 EXIF 렌즈
+    const noLens = photoInputs({ ...common, cameraId: 'xe5' }, touched, sony, presets);
+    expect(noLens.overrides.exif).toEqual({ lens: 'FE 35mm F1.8' });
+  });
+  it('EXIF 사진은 앞 사진(앨범)의 EXIF 텍스트를 물려받지 않는다', () => {
+    const result = photoInputs({ ...common, overrides: { exif: { camera: '옛 카메라', lens: '옛 렌즈' } } }, none, exifB, presets);
+    expect(result.overrides.exif).toBeUndefined();
   });
 });
 
