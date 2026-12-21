@@ -8,6 +8,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }));
 
 import { GET } from '@/app/auth/callback/route';
+import { safeNextPath } from '@/lib/profile';
 
 beforeEach(() => {
   vi.stubEnv('ALLOWED_EMAIL', 'owner@example.com');
@@ -39,5 +40,33 @@ describe('OAuth callback', () => {
     const invalid = await GET(new NextRequest('http://localhost:3417/auth/callback?code=invalid'));
     expect(invalid.headers.get('location')).toBe('http://localhost:3417/?auth_error=login');
     expect(mocks.getUser).not.toHaveBeenCalled();
+  });
+
+  it('returns to the page the login started from, with errors on that page', async () => {
+    const ok = await GET(new NextRequest('http://localhost:3417/auth/callback?code=example&next=%2Fu%2Filuye_at'));
+    expect(ok.headers.get('location')).toBe('http://localhost:3417/u/iluye_at');
+    mocks.getUser.mockResolvedValue({ data: { user: { email: 'other@example.com' } }, error: null });
+    const forbidden = await GET(new NextRequest('http://localhost:3417/auth/callback?code=example&next=%2Fu%2Ffriend-a'));
+    expect(forbidden.headers.get('location')).toBe('http://localhost:3417/u/friend-a?auth_error=forbidden');
+    const missing = await GET(new NextRequest('http://localhost:3417/auth/callback?next=%2Fu%2Ffriend-a'));
+    expect(missing.headers.get('location')).toBe('http://localhost:3417/u/friend-a?auth_error=login');
+  });
+
+  it('never redirects off the album pages', async () => {
+    for (const next of ['//evil.example', 'https://evil.example/', '/\\evil.example', '/api/storage/delete', '/u/../api', '/u/a.b', '/u/friend/x', '/?x=1', 'u/friend', '']) {
+      const response = await GET(new NextRequest(`http://localhost:3417/auth/callback?code=example&next=${encodeURIComponent(next)}`));
+      expect(response.headers.get('location')).toBe('http://localhost:3417/');
+    }
+  });
+});
+
+describe('login return path', () => {
+  it('accepts only `/` and `/u/<slug>`', () => {
+    expect(safeNextPath('/')).toBe('/');
+    expect(safeNextPath('/u/iluye_at')).toBe('/u/iluye_at');
+    expect(safeNextPath('/u/friend-a')).toBe('/u/friend-a');
+    for (const value of [null, undefined, '', '//evil.example', '/\\evil', '\\evil', 'https://evil.example', '/u/', '/u/a', '/u/A', '/u/a.b', '/u/_ab', '/u/ab/', '/u/ab?x', '/u/ab#x', `/u/${'a'.repeat(31)}`, '/api']) {
+      expect(safeNextPath(value)).toBe('/');
+    }
   });
 });

@@ -20,9 +20,11 @@ export async function proxy(request: NextRequest) {
 
   const { data: { user } } = await supabase.auth.getUser();
   // API handlers perform the same check themselves so they can return 403.
-  if (request.nextUrl.pathname === '/' && user && !isAllowedUser(user)) {
+  // 앨범 페이지(`/`·`/u/<slug>`)에서는 허용되지 않은 계정을 로그아웃시키고 같은 페이지로 돌려보낸다.
+  const { pathname } = request.nextUrl;
+  if ((pathname === '/' || pathname.startsWith('/u/')) && user && !isAllowedUser(user)) {
     await supabase.auth.signOut({ scope: 'local' });
-    const destination = new URL('/', request.url);
+    const destination = new URL(pathname, request.url);
     destination.searchParams.set('auth_error', 'forbidden');
     const redirect = NextResponse.redirect(destination);
     for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
