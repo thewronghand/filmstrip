@@ -190,17 +190,18 @@ describe('strip fit', () => {
     expect(noLens.parts.lines.bottomRight.parts.map((part) => part.field)).toEqual(['film']);
     for (let ratio = 3; ratio >= 0.5; ratio -= 0.05) expect(hiddenAt(ratio, noLens).hidden.map(label)).not.toContain('lens');
   });
-  it('places two logos side by side with a divider only before the right text', () => {
+  it('places two logos with a divider between them and before the right text', () => {
     const two: StripDesign = { ...design, logos: [{ source: 'camera', priority: 2 }, { source: 'film', priority: 2 }] };
     const layout = calculateLayout(3000, 1000, deriveSlots(input, { design: two }), measure);
     const [first, second] = layout.regions.logos;
     expect(layout.hidden).toEqual([]);
     expect([first.key, second.key]).toEqual(['logo', 'logo2']);
-    expect(layout.dividers).toHaveLength(1);
+    expect(layout.dividers).toHaveLength(2);
     expect(layout.regions.topLeft!.x + layout.regions.topLeft!.width).toBeLessThan(first.rect.x);
-    expect(first.rect.x + first.rect.width).toBeLessThan(second.rect.x);
-    expect(second.rect.x + second.rect.width).toBeLessThan(layout.dividers[0]);
-    expect(layout.dividers[0]).toBeLessThan(layout.regions.topRight!.x);
+    expect(first.rect.x + first.rect.width).toBeLessThan(layout.dividers[0]);
+    expect(layout.dividers[0]).toBeLessThan(second.rect.x);
+    expect(second.rect.x + second.rect.width).toBeLessThan(layout.dividers[1]);
+    expect(layout.dividers[1]).toBeLessThan(layout.regions.topRight!.x);
     // 좁아지면 동점 로고 중 나중(오른쪽) 로고가 먼저 빠진다
     const narrower = calculateLayout(1250, 1000, deriveSlots(input, { design: { ...two, lines: { ...two.lines, bottomRight: { items: [], separator: ' · ' }, bottomLeft: { items: [], separator: ' · ' } } } }), measure);
     expect(narrower.hidden.map(label)).toEqual(['logo2']);

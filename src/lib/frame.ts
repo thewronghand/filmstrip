@@ -1,5 +1,5 @@
 import { FRAME_FONT } from '@/lib/font';
-import { calculateLayout, STRIP_RATIOS, type FrameLayout, type MeasureText } from '@/lib/layout';
+import { calculateLayout, STRIP_RATIOS, type FrameLayout, type MeasureLogo, type MeasureText } from '@/lib/layout';
 import type { FrameSlots } from '@/lib/slots';
 import { DEFAULT_TRANSFORM, isDefaultTransform, transformedSize, type PhotoTransform } from '@/lib/transform';
 
@@ -7,8 +7,6 @@ export type LogoImage = HTMLImageElement | HTMLCanvasElement;
 /** 로고 ID → 불러온 로고 이미지. 로고 칸이 둘이면 둘 다 담는다. */
 export type LogoImages = ReadonlyMap<string, LogoImage>;
 export const NO_LOGO_IMAGES: LogoImages = new Map();
-/** 로고 둘을 붙여 그릴 때 두 로고 사이 간격(띠 높이 비율) */
-const LOGO_PAIR_SPACING = 0.2;
 
 // 맞춤 계산용 측정은 기준 띠 높이(1000) 글꼴로 재고 띠 높이 1 단위로 나눈다 — 해상도가 달라도 같은 비율이면 같은 결과
 const MEASURE_STRIP = 1000;
@@ -20,10 +18,26 @@ function measurer(ctx: CanvasRenderingContext2D): MeasureText {
   };
 }
 
-/** 같은 canvas 측정으로 띠 배치(맞춤 결과 포함)를 계산한다. 그리지 않는다. */
-export function measureFrameLayout(ctx: CanvasRenderingContext2D, width: number, height: number, slots: FrameSlots): FrameLayout {
+function logoMeasurer(ctx: CanvasRenderingContext2D, slots: FrameSlots, logos: LogoImages): MeasureLogo {
+  const { logoWidth, logoHeight, logoFont } = STRIP_RATIOS;
+  return (key) => {
+    const slot = slots[key];
+    if (slot?.kind === 'image') {
+      const logo = logos.get(slot.logoId);
+      return logo && logo.width && logo.height ? Math.min(logoWidth, logoHeight * logo.width / logo.height) : logoWidth;
+    }
+    if (slot?.kind === 'text' && slot.text.trim()) {
+      ctx.font = `700 ${MEASURE_STRIP * logoFont}px ${FRAME_FONT}`;
+      return Math.min(logoWidth, ctx.measureText(slot.text).width / MEASURE_STRIP);
+    }
+    return logoWidth;
+  };
+}
+
+/** 같은 canvas 측정으로 띠 배치(맞춤 결과 포함)를 계산한다. 그리지 않는다. 로고 칸 폭은 불러온 로고 이미지로 잰다. */
+export function measureFrameLayout(ctx: CanvasRenderingContext2D, width: number, height: number, slots: FrameSlots, logos: LogoImages = NO_LOGO_IMAGES): FrameLayout {
   ctx.save();
-  try { return calculateLayout(width, height, slots, measurer(ctx)); } finally { ctx.restore(); }
+  try { return calculateLayout(width, height, slots, measurer(ctx), logoMeasurer(ctx, slots, logos)); } finally { ctx.restore(); }
 }
 
 /**
@@ -48,7 +62,7 @@ export function drawFrame(
   // 레이아웃은 변환된(회전 후) 사진 크기 기준 — 띠는 변환된 사진 아래에 붙는다
   const source = naturalSize(image);
   const photo = transformedSize(source.width, source.height, transform);
-  const layout = measureFrameLayout(ctx, photo.width, photo.height, slots);
+  const layout = measureFrameLayout(ctx, photo.width, photo.height, slots, logos);
   ctx.save();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.clearRect(0, 0, layout.width, layout.height);
@@ -94,40 +108,25 @@ export function drawFrame(
     ctx.stroke();
   }
   const centerY = layout.photoHeight + layout.stripHeight / 2;
-  const logoFont = `700 ${layout.fontSize * 1.12}px ${FRAME_FONT}`;
-  // 그릴 로고마다 실제 내용 폭(이미지는 칸에 맞춘 폭, 글자는 측정 폭)을 잰다
-  const drawn = regions.logos.flatMap((region) => {
+  for (const region of regions.logos) {
     const slot = slots[region.key];
-    if (region.empty || !slot) return [];
+    if (region.empty || !slot) continue;
     const area = region.rect;
+    const centerX = area.x + area.width / 2;
     const logo = slot.kind === 'image' ? logos.get(slot.logoId) : undefined;
     if (slot.kind === 'image' && logo && logo.width && logo.height) {
       const ratio = Math.min(area.width / logo.width, layout.logoHeight / logo.height);
-      const width = logo.width * ratio;
-      const height = logo.height * ratio;
-      return [{ area, width, draw: (x: number) => ctx.drawImage(logo, x, centerY - height / 2, width, height) }];
+      const w = logo.width * ratio;
+      const h = logo.height * ratio;
+      ctx.drawImage(logo, centerX - w / 2, centerY - h / 2, w, h);
+    } else if (slot.kind === 'text') {
+      ctx.fillStyle = '#242424';
+      ctx.font = `700 ${layout.stripHeight * STRIP_RATIOS.logoFont}px ${FRAME_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(slot.text, centerX, centerY, area.width);
+      ctx.textAlign = 'left';
     }
-    // 빈 글자는 그리지 않는 칸으로 친다(남은 로고 하나는 자기 칸 가운데)
-    if (slot.kind === 'text' && slot.text.trim()) {
-      ctx.font = logoFont;
-      const width = Math.min(area.width, ctx.measureText(slot.text).width);
-      return [{ area, width, draw: (x: number) => {
-        ctx.fillStyle = '#242424';
-        ctx.font = logoFont;
-        ctx.fillText(slot.text, x, centerY, area.width);
-      } }];
-    }
-    return [];
-  });
-  if (drawn.length === 2) {
-    // 로고 둘은 두 칸을 합친 자리 가운데에 간격 하나만 두고 붙여 그린다
-    const [first, second] = drawn;
-    const spacing = layout.stripHeight * LOGO_PAIR_SPACING;
-    const center = (first.area.x + second.area.x + second.area.width) / 2;
-    const start = center - (first.width + spacing + second.width) / 2;
-    first.draw(start);
-    second.draw(start + first.width + spacing);
-  } else for (const item of drawn) item.draw(item.area.x + (item.area.width - item.width) / 2);
+  }
   ctx.restore();
   return layout;
 }
