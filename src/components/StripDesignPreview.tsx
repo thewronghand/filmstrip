@@ -14,6 +14,7 @@ import { drawFrame, measureFrameLayout } from '@/lib/frame';
 import { stripHeightFor, type FrameLayout } from '@/lib/layout';
 import { loadLogo } from '@/lib/logo';
 import type { Camera, Film, StoredLogo } from '@/lib/models';
+import type { ProfileMode } from '@/lib/profile';
 import { deriveSlots, LOGO_KEYS, type StripParts } from '@/lib/slots';
 import type { StripDesign } from '@/lib/strip-design';
 import { hiddenElementLabel, hiddenElementLabels, hideThresholds, previewPhotoSize, type HideThreshold } from '@/lib/strip-design-edit';
@@ -52,11 +53,12 @@ export function availableChoice(id: string, items: readonly { id: string }[]): s
   return id === 'none' || items.some((item) => item.id === id) ? id : items[0]?.id ?? 'none';
 }
 
-// photographer: 촬영자 이름 처음 값(프로필 기본값)
-interface Props { design: StripDesign; cameras: Camera[]; films: Film[]; logos: StoredLogo[]; photographer?: string }
+// photographer: 촬영자 이름 처음 값(프로필 기본값). mode가 digital이면 필름 프리셋 대신 필름 시뮬레이션 글자로 시험한다
+interface Props { design: StripDesign; cameras: Camera[]; films: Film[]; logos: StoredLogo[]; photographer?: string; mode?: ProfileMode }
 
 /** 확인 화면 — 실제 렌더러(drawFrame)로 회색 판 위에 띠를 그리고, 띠 부분만 크게 잘라 보여 준다. */
-export function StripDesignPreview({ design, cameras, films, logos, photographer: defaultPhotographer = '' }: Props) {
+export function StripDesignPreview({ design, cameras, films, logos, photographer: defaultPhotographer = '', mode = 'film' }: Props) {
+  const digital = mode === 'digital';
   const [chosenCamera, setCameraId] = useState(cameras[0]?.id ?? 'none');
   const [chosenFilm, setFilmId] = useState(films[0]?.id ?? 'none');
   const [photographer, setPhotographer] = useState(defaultPhotographer);
@@ -64,6 +66,7 @@ export function StripDesignPreview({ design, cameras, films, logos, photographer
   const [iso, setIso] = useState('400');
   const [aperture, setAperture] = useState('5.6');
   const [shutter, setShutter] = useState('1/250');
+  const [filmSimulation, setFilmSimulation] = useState('Classic Negative');
   const [ratio, setRatio] = useState(1.5);
   const [layout, setLayout] = useState<FrameLayout | null>(null);
   const [thresholds, setThresholds] = useState<HideThreshold[]>([]);
@@ -72,8 +75,9 @@ export function StripDesignPreview({ design, cameras, films, logos, photographer
   const cameraId = availableChoice(chosenCamera, cameras);
   const filmId = availableChoice(chosenFilm, films);
   const camera = cameras.find((item) => item.id === cameraId);
-  const film = films.find((item) => item.id === filmId);
-  const slots = useMemo(() => deriveSlots({ date, iso, aperture, shutter, photographer, camera, film }, { design }), [date, iso, aperture, shutter, photographer, camera, film, design]);
+  // 디지털 모드는 필름 프리셋을 쓰지 않는다 — 필름 자리는 EXIF 필름 시뮬레이션과 같은 경로로 채운다
+  const film = digital ? undefined : films.find((item) => item.id === filmId);
+  const slots = useMemo(() => deriveSlots({ date, iso, aperture, shutter, photographer, camera, film }, digital ? { design, exif: { film: filmSimulation } } : { design }), [date, iso, aperture, shutter, photographer, camera, film, design, digital, filmSimulation]);
   const logoIds = LOGO_KEYS.flatMap((key) => { const slot = slots[key]; return slot?.kind === 'image' ? [slot.logoId] : []; }).join('\n');
 
   useEffect(() => {
@@ -131,7 +135,9 @@ export function StripDesignPreview({ design, cameras, films, logos, photographer
       <summary>테스트 값</summary>
       <Grid className="design-test-values">
         <Selector size="lg" label="카메라" value={cameraId} onChange={setCameraId} options={[{ value: 'none', label: '선택 안 함' }, ...cameras.map((item) => ({ value: item.id, label: `${item.brand} ${item.model}` }))]} />
-        <Selector size="lg" label="필름" value={filmId} onChange={setFilmId} options={[{ value: 'none', label: '선택 안 함' }, ...films.map((item) => ({ value: item.id, label: `${item.brand} ${item.name}` }))]} />
+        {digital
+          ? <TextInput size="lg" label="필름 시뮬레이션" value={filmSimulation} onChange={setFilmSimulation} />
+          : <Selector size="lg" label="필름" value={filmId} onChange={setFilmId} options={[{ value: 'none', label: '선택 안 함' }, ...films.map((item) => ({ value: item.id, label: `${item.brand} ${item.name}` }))]} />}
         <TextInput size="lg" label="촬영자" value={photographer} onChange={setPhotographer} />
         <TextInput size="lg" label="날짜" value={date} onChange={setDate} />
         <TextInput size="lg" label="ISO" value={iso} onChange={setIso} />

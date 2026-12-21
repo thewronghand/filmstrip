@@ -98,6 +98,7 @@ body { background: var(--color-background-body); color: var(--color-text-primary
 .preset-drawer { --color-overlay: var(--preset-drawer-overlay); }
 .preset-modal-body { min-height: 0; overflow: hidden; padding: 8px 4px 8px; }
 .preset-columns { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(24px, 4vw, 52px); min-height: 0; }
+.preset-columns.is-single { grid-template-columns: 1fr; }
 .preset-list { min-width: 0; min-height: 220px; }
 .preset-items-scroll { max-height: max(60px, calc(90dvh - 150px)); min-height: 0; scrollbar-gutter: stable; }
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }

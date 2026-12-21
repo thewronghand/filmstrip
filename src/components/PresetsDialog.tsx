@@ -28,6 +28,7 @@ import { StripDesignsPanel } from '@/components/StripDesignsPanel';
 import { parseBackup } from '@/lib/backup';
 import { defaultLogoSearch, downloadLogo, emptyLogoSearch, prepareUploadedLogo, searchLogos, updateLogoSearch, type LogoCandidate } from '@/lib/commons';
 import type { Camera, Film, PresetData, StoredLogo } from '@/lib/models';
+import type { ProfileMode } from '@/lib/profile';
 import type { StripDesign } from '@/lib/strip-design';
 import { stripDesignsAvailable } from '@/lib/strip-designs-repo';
 import { cameraExposureAvailable, deletePreset, readPresets, replacePresets, savePreset, type RestoreProgress } from '@/lib/presets-repo';
@@ -43,6 +44,8 @@ interface Props {
   photographer?: string;
   /** 처음 마운트될 때 이 값으로 카메라 추가 양식을 연다(편집기 '이 카메라로 프리셋 만들기') */
   cameraPrefill?: CameraPrefill | null;
+  /** 프로필 필름/디지털 — digital이면 필름 목록을 숨긴다(필름 프리셋 데이터는 그대로 둔다) */
+  mode?: ProfileMode;
 }
 type PresetTab = 'presets' | 'designs';
 
@@ -70,7 +73,8 @@ export function restoreDescription(data: PresetData | null): string {
   return data?.designs ? `${base} 내 띠 디자인도 백업의 ${data.designs.length}개로 교체하고, 백업에 없는 디자인은 삭제합니다.` : base;
 }
 
-export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChange, designs, onDesignsChange, onDesignSaved, photographer = '', cameraPrefill }: Props) {
+export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChange, designs, onDesignsChange, onDesignSaved, photographer = '', cameraPrefill, mode = 'film' }: Props) {
+  const digital = mode === 'digital';
   const [tab, setTab] = useState<PresetTab>('presets');
   const [designDirty, setDesignDirty] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
@@ -237,24 +241,24 @@ export function PresetsDialog({ isOpen, onOpenChange, data, loading, onDataChang
       {warning && <VStack role="status" aria-live="polite"><Banner status="warning" title={warning} container="section" /></VStack>}
       <FileInput label="백업 가져오기" isLabelHidden ref={importInput} value={null} accept="application/json,.json" onChange={(files) => { void requestRestore(Array.isArray(files) ? files[0] : files ?? undefined); }} containerClassName="file-picker-control" />
         <TabList value={tab} onChange={(value) => setTab(value === 'designs' ? 'designs' : 'presets')} role="tablist" hasDivider>
-          <Tab id="preset-tab-presets-trigger" value="presets" label="카메라·필름" panelId="preset-tab-presets" />
+          <Tab id="preset-tab-presets-trigger" value="presets" label={digital ? '카메라' : '카메라·필름'} panelId="preset-tab-presets" />
           <Tab id="preset-tab-designs-trigger" value="designs" label="띠 디자인" panelId="preset-tab-designs" />
         </TabList>
         <div id="preset-tab-presets" role="tabpanel" aria-labelledby="preset-tab-presets-trigger" hidden={tab !== 'presets'}>
-        <Grid className="preset-columns">
+        <Grid className={digital ? 'preset-columns is-single' : 'preset-columns'}>
           <VStack as="section" className="preset-list" aria-labelledby="camera-title">
             <HStack className="section-heading"><Heading level={2} id="camera-title">카메라</Heading>{formTrigger('camera')}</HStack>
             <ScrollableArea label="카메라 목록" className="preset-items-scroll"><VStack className="preset-items">{loading ? <div className="preset-skeletons" aria-label="카메라 불러오는 중">{[0, 1, 2].map((i) => <Skeleton key={i} height={54} radius="none" index={i} />)}</div> : data.cameras.map((camera) => <HStack as="article" key={camera.id} className="preset-item"><HStack className="preset-item-main"><LogoThumbnail logo={data.logos.find((logo) => logo.id === camera.logoId)} className="preset-logo" /><VStack className="preset-item-copy"><Text as="p" type="supporting">{camera.brand}</Text><Heading level={3}>{camera.model}</Heading><Text as="p" type="supporting">{camera.lens || '렌즈 정보 없음'}</Text></VStack></HStack><HStack className="item-actions">{formTrigger('camera', camera)}{deletePopover('camera', camera)}</HStack></HStack>)}</VStack></ScrollableArea>
           </VStack>
-          <VStack as="section" className="preset-list" aria-labelledby="film-title">
+          {!digital && <VStack as="section" className="preset-list" aria-labelledby="film-title">
             <HStack className="section-heading"><Heading level={2} id="film-title">필름</Heading>{formTrigger('film')}</HStack>
             <ScrollableArea label="필름 목록" className="preset-items-scroll"><VStack className="preset-items">{loading ? <div className="preset-skeletons" aria-label="필름 불러오는 중">{[0, 1, 2].map((i) => <Skeleton key={i} height={54} radius="none" index={i} />)}</div> : data.films.map((film) => <HStack as="article" key={film.id} className="preset-item"><HStack className="preset-item-main"><LogoThumbnail logo={data.logos.find((logo) => logo.id === film.logoId)} className="preset-logo" /><VStack className="preset-item-copy"><Text as="p" type="supporting">{film.brand}</Text><Heading level={3}>{film.name}</Heading><Text as="p" type="supporting">ISO {film.iso}</Text></VStack></HStack><HStack className="item-actions">{formTrigger('film', film)}{deletePopover('film', film)}</HStack></HStack>)}</VStack></ScrollableArea>
-          </VStack>
+          </VStack>}
         </Grid>
         </div>
         {/* 탭을 옮겨도 편집 중인 디자인이 남도록 숨기기만 한다 */}
         <div id="preset-tab-designs" role="tabpanel" aria-labelledby="preset-tab-designs-trigger" hidden={tab !== 'designs'} className="design-tab">
-          <StripDesignsPanel key={designSession} designs={designs} available={stripDesignsAvailable()} cameras={data.cameras} films={data.films} logos={data.logos} onDesignsChange={onDesignsChange} onDesignSaved={onDesignSaved} onDirtyChange={changeDesignDirty} photographer={photographer} />
+          <StripDesignsPanel key={designSession} designs={designs} available={stripDesignsAvailable()} cameras={data.cameras} films={data.films} logos={data.logos} onDesignsChange={onDesignsChange} onDesignSaved={onDesignSaved} onDirtyChange={changeDesignDirty} photographer={photographer} mode={mode} />
         </div>
     </VStack>}
   </Dialog>
