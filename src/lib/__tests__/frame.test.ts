@@ -96,7 +96,7 @@ describe('frame renderer', () => {
     // 띠는 변환된 사진 바로 아래부터
     expect(pixel(1, layout.photoHeight)).toEqual([255, 255, 255, 255]);
   });
-  it('draws two logos side by side with dividers', async () => {
+  it('draws two logos next to each other with one divider before the right text', async () => {
     const photo = createCanvas(3000, 1000);
     const image = await loadImage(photo.toBuffer('image/png'));
     const swatch = (color: string) => { const canvas = createCanvas(8, 8); const c = canvas.getContext('2d'); c.fillStyle = color; c.fillRect(0, 0, 8, 8); return canvas as unknown as HTMLCanvasElement; };
@@ -107,10 +107,17 @@ describe('frame renderer', () => {
     const context = output.getContext('2d');
     const layout = drawFrame(context as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, new Map([['camera-logo', swatch('rgb(200, 0, 0)')], ['film-logo', swatch('rgb(0, 0, 200)')]]), 1, true);
     const centerY = Math.round(layout.photoHeight + layout.stripHeight / 2);
-    const at = (index: number) => { const rect = layout.regions.logos[index].rect; return Array.from(context.getImageData(Math.round(rect.x + rect.width / 2), centerY, 1, 1).data); };
-    expect(at(0)).toEqual([200, 0, 0, 255]);
-    expect(at(1)).toEqual([0, 0, 200, 255]);
-    expect(layout.dividers).toHaveLength(2);
+    // 정사각 로고(폭 = 로고 높이)가 두 칸을 합친 자리 가운데에 띠 높이 0.2 간격으로 붙는다
+    const [first, second] = layout.regions.logos;
+    const center = (first.rect.x + second.rect.x + second.rect.width) / 2;
+    const half = (layout.logoHeight + layout.stripHeight * 0.2) / 2;
+    const at = (x: number) => Array.from(context.getImageData(Math.round(x), centerY, 1, 1).data);
+    expect(at(center - half - 2)).toEqual([200, 0, 0, 255]);
+    expect(at(center + half + 2)).toEqual([0, 0, 200, 255]);
+    expect(at(center)).toEqual([255, 255, 255, 255]);
+    // 예전 자리(각 칸 가운데)보다 서로 가깝다
+    expect(at(first.rect.x + first.rect.width / 2 - layout.logoHeight)).toEqual([255, 255, 255, 255]);
+    expect(layout.dividers).toHaveLength(1);
     for (const x of layout.dividers) expect(context.getImageData(Math.round(x), centerY, 1, 1).data[0]).toBeLessThan(255);
   });
   it('shows camera and film logos together on a wide photo and drops the film logo first on a narrow one', async () => {

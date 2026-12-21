@@ -165,10 +165,11 @@ export function calculateLayout(width: number, photoHeight: number, slots: Frame
   // 오른쪽 텍스트에서 왼쪽으로: 간격 · 구분선 · 간격 · 로고
   let edge = textX;
   const present = slots.parts.logos.filter((logo) => result.logoKept.get(logo.key));
+  // 구분선은 로고 묶음과 오른쪽 줄 사이에만 — 로고끼리는 구분선 없이 붙여 그린다(frame.ts). 자리는 그대로 둬서 맞춤 결과는 같다
   for (const logo of [...present].reverse()) {
     const divider = edge - gap;
     const x = divider - gap - logoWidth;
-    dividers.unshift(divider);
+    if (!dividers.length) dividers.push(divider);
     logos.unshift({ key: logo.key, rect: { x, y: logoTop, width: logoWidth, height: logoBoxHeight }, empty: false });
     edge = x;
   }
