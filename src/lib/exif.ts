@@ -263,8 +263,7 @@ export function touchedExifKey(touched: TouchedFields, exifs: readonly (PhotoExi
   return [...fields, ...(touched.has('camera') && exifs.some(Boolean) ? ['camera'] : [])].join(',');
 }
 
-/** 새 묶음에 EXIF 사진이 있으면 EXIF 칸(날짜·ISO·조리개·셔터)의 '고침' 표시를 지워 장마다 자기 EXIF를 쓰게 한다. 카메라 선택은 유지 */
+/** 새 묶음에 EXIF 사진이 있으면 '고침' 표시(날짜·ISO·조리개·셔터·카메라)를 모두 지워 장마다 자기 EXIF·카메라를 쓰게 한다. 필름 스캔본 묶음은 그대로 */
 export function touchedForNewBatch(touched: TouchedFields, exifs: readonly (PhotoExif | undefined)[]): TouchedFields {
-  if (!exifs.some(Boolean)) return touched;
-  return new Set([...touched].filter((field) => field === 'camera'));
+  return exifs.some(Boolean) ? new Set() : touched;
 }

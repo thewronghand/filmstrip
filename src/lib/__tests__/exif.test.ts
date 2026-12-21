@@ -238,9 +238,9 @@ describe('EXIF와 손으로 고친 칸의 우선순위', () => {
     expect(touchedExifKey(touched, [{ iso: '100' }, undefined])).toBe('iso,camera');
     expect(touchedExifKey(touched, [exifA])).toBe('iso,aperture,camera');
   });
-  it('새 묶음에 EXIF 사진이 있으면 EXIF 칸의 고침 표시를 지우고 카메라 선택은 남긴다', () => {
+  it('새 묶음에 EXIF 사진이 있으면 카메라를 포함한 고침 표시를 모두 지운다', () => {
     const touched = new Set<TouchedField>(['iso', 'date', 'camera']);
-    expect([...touchedForNewBatch(touched, [exifA, undefined])]).toEqual(['camera']);
+    expect([...touchedForNewBatch(touched, [exifA, undefined])]).toEqual([]);
     // 필름 스캔본 묶음은 그대로 이어 쓴다
     expect(touchedForNewBatch(touched, [undefined])).toBe(touched);
   });

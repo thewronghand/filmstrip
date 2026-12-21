@@ -396,19 +396,23 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
     }
     const sequence = ++photoSequence.current;
     // EXIF는 브라우저 안에서만 읽는다(읽는 동안 편집기 조작을 막는다). 없는 사진(필름 스캔본)은 undefined라 편집기 값이 그대로 쓰인다
-    setExifReading(true);
+    // 보이는 사진이 없으면 빈 화면의 로딩 표시를, 있으면 사진 정보 줄의 로딩 표시를 띄운다
+    const hadPhoto = Boolean(photo);
+    setExifReading(true); if (!hadPhoto) setPhotoLoading(true);
     let exifs: Awaited<ReturnType<typeof readPhotosExif>>;
     try { exifs = await readPhotosExif(files); }
     finally { if (sequence === photoSequence.current) setExifReading(false); }
-    if (sequence !== photoSequence.current || albumBusyRef.current || saveOpenRef.current) return;
+    if (sequence !== photoSequence.current) return;
+    if (albumBusyRef.current || saveOpenRef.current) { if (!hadPhoto && !photosRef.current.length) setPhotoLoading(false); return; }
     setAlbumPlaceholder(null);
     photo?.image.removeAttribute('src');
     const selected = files.map((file, index) => ({ id: crypto.randomUUID(), original: file, name: file.name, albumId: null, newId: crypto.randomUUID(), exif: exifs[index] }));
     replacePhotos(selected); setPhotoLoading(true); batchSaved.current.clear(); setMessage('');
     // 이전 사진의 기종·렌즈·필름 시뮬레이션은 새 사진에 남기지 않는다
     setOverrides(withoutExifText);
-    // EXIF 사진 묶음이면 장마다 자기 EXIF를 쓰도록 날짜·ISO·조리개·셔터의 '고침'을 지운다(필름 스캔본 묶음은 그대로 이어 쓴다)
-    touchedRef.current = touchedForNewBatch(touchedRef.current, exifs); setTouched(touchedRef.current);
+    // EXIF 사진 묶음이면 장마다 자기 EXIF·카메라를 쓰도록 '고침'과 고른 카메라를 지운다(필름 스캔본 묶음은 그대로 이어 쓴다)
+    const nextTouched = touchedForNewBatch(touchedRef.current, exifs);
+    if (nextTouched !== touchedRef.current) { touchedRef.current = nextTouched; setTouched(nextTouched); setCameraId('none'); }
   }
   function openCameraPreset(prefill: CameraPrefill) {
     setCameraPrefill(prefill); setPresetsSession((value) => value + 1); setPresetsOpen(true);
@@ -534,7 +538,7 @@ function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, hom
           <HStack className={`preview-stage ${dragging ? 'is-dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={onDrop}>
             {albumOpening && albumPlaceholder ? <AlbumLoadingPreview placeholder={albumPlaceholder} /> : photo && photo.id === selectedId ? <FramePreview key={`${photo.id}:${transformKey(selectedTransform)}`} image={photo.image} transform={selectedTransform} canvasRef={previewCanvas} slots={slots} logos={activeLogos} overrides={overrides} hasCameraLogo={Boolean(camera?.logoId)} hasFilmLogo={Boolean(film?.logoId)} onText={(key, value) => setOverrides((previous) => ({ ...previous, [key]: value }))} onLogo={setLogo} onReset={resetSlot} onError={setMessage} placeholder={albumPlaceholder} onLayoutReady={clearAlbumPlaceholder} /> : albumPlaceholder && photoLoading ? <AlbumLoadingPreview placeholder={albumPlaceholder} /> : saveOpen && savePreview ? <div className="frame-preview" style={{ width: savePreview.width }}><img className="frame-canvas" src={savePreview.src} alt="사진과 캡션 띠 미리보기" /></div> : <HStack className="empty-state"><HStack className="empty-art" aria-hidden="true" /><VStack className="empty-copy" hAlign="start">{photoLoading ? <Spinner size="sm" label="사진 불러오는 중..." /> : <ActionButton label="사진 선택" variant="primary" size="lg" isDisabled={albumBusy} onClick={() => fileInput.current?.click()} />}</VStack></HStack>}
           </HStack>
-          <HStack className="photo-meta"><Text type="supporting">{photo ? photo.name : savePreview?.name ?? ''}</Text><HStack className="photo-meta-end" gap={3} align="center"><Text type="supporting">{photo ? sizeLabel(photo.image, selectedTransform) : savePreview?.dimensions ?? ''}</Text>
+          <HStack className="photo-meta"><Text type="supporting">{photo ? photo.name : savePreview?.name ?? ''}</Text><HStack className="photo-meta-end" gap={3} align="center">{exifReading && photo && <Spinner size="sm" label="사진 정보 읽는 중..." />}<Text type="supporting">{photo ? sizeLabel(photo.image, selectedTransform) : savePreview?.dimensions ?? ''}</Text>
             <HStack gap={0.5}>
               <IconButton label="왼쪽으로 회전" tooltip="왼쪽으로 회전" size="sm" variant="ghost" isDisabled={!photo || albumBusy || saveOpen} icon={<Icon icon={ArrowUturnLeftIcon} />} onClick={() => changeTransform(rotateLeft)} />
               <IconButton label="오른쪽으로 회전" tooltip="오른쪽으로 회전" size="sm" variant="ghost" isDisabled={!photo || albumBusy || saveOpen} icon={<Icon icon={ArrowUturnRightIcon} />} onClick={() => changeTransform(rotateRight)} />
