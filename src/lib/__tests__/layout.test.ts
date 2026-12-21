@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateLayout, type HiddenElement, type MeasureText } from '@/lib/layout';
+import { calculateLayout, logoHitRect, type HiddenElement, type MeasureText } from '@/lib/layout';
 import { deriveSlots, type FrameInputs, type SlotOverrides } from '@/lib/slots';
 import type { StripDesign } from '@/lib/strip-design';
 
@@ -242,5 +242,21 @@ describe('strip fit', () => {
         expect(layout.regions.topLeft.width).toBeGreaterThanOrEqual(layout.hits.topLeft.width);
       }
     }
+  });
+});
+
+describe('logo hit rect', () => {
+  const y = 0; const height = 10;
+  it('widens a narrow drawn logo to 0.6 of the strip height around its center', () => {
+    expect(logoHitRect({ stripHeight: 100 }, { key: 'logo', empty: false, rect: { x: 500, y, width: 30, height } })).toEqual({ x: 485, y, width: 60, height });
+  });
+  it('never grows more than one gap on each side', () => {
+    expect(logoHitRect({ stripHeight: 100 }, { key: 'logo', empty: false, rect: { x: 500, y, width: 10, height } })).toEqual({ x: 480, y, width: 50, height });
+  });
+  it('leaves wide logos and empty slots alone', () => {
+    const wide = { key: 'logo' as const, empty: false, rect: { x: 500, y, width: 120, height } };
+    expect(logoHitRect({ stripHeight: 100 }, wide)).toEqual(wide.rect);
+    const empty = { key: 'logo2' as const, empty: true, rect: { x: 500, y, width: 10, height } };
+    expect(logoHitRect({ stripHeight: 100 }, empty)).toEqual(empty.rect);
   });
 });

@@ -71,7 +71,7 @@ interface LogoCandidate { kind: 'logo'; key: LogoKey; priority: number; position
 /**
  * 맞춤(fit) — 띠 높이 1 단위로 필요한 너비를 재고, 넘치면 빼서 폭이 줄어드는 요소 중 우선순위가 낮은(숫자가 큰) 것부터 하나씩 뺀다.
  * 같은 우선순위면 나중에 놓인 요소부터(왼쪽 위 → 왼쪽 아래 → 로고 → 오른쪽 위 → 오른쪽 아래 순서의 뒤쪽).
- * 필요 너비 = 여백×2 + 왼쪽 줄 중 넓은 쪽 + 오른쪽 줄 중 넓은 쪽(비면 0.45) + (로고 n개면 간격 + n×(로고 1.6 + 간격×2), 없으면 간격×2).
+ * 필요 너비 = 여백×2 + 왼쪽 줄 중 넓은 쪽 + 오른쪽 줄 중 넓은 쪽(비면 0.45) + (로고가 있으면 간격 + 로고마다 (로고 실제 폭(최대 1.6) + 간격×2), 없으면 간격×2).
  */
 function fit(available: number, slots: FrameSlots, measure: MeasureText, measureLogo: MeasureLogo) {
   const { margin, gap, emptyRight } = STRIP_RATIOS;
@@ -227,6 +227,17 @@ export function calculateLayout(width: number, photoHeight: number, slots: Frame
     overflow: result.overflow,
     logoFallbacks,
   };
+}
+
+/**
+ * 편집기 로고 히트 영역 — 그리는 로고 칸은 로고 실제 폭이라 좁을 수 있어, 가운데를 기준으로 최소 띠 높이×0.6까지 넓힌다.
+ * 양쪽으로 간격(구분선까지)보다 더 넓히지 않아 옆 로고·글자 히트 영역과 겹치지 않는다. 빈 칸은 그대로.
+ */
+export function logoHitRect(layout: Pick<FrameLayout, 'stripHeight'>, region: LogoRegion): Rect {
+  const { rect } = region;
+  if (region.empty) return rect;
+  const grow = Math.min(STRIP_RATIOS.gap * layout.stripHeight, Math.max(0, (layout.stripHeight * 0.6 - rect.width) / 2));
+  return { ...rect, x: rect.x - grow, width: rect.width + grow * 2 };
 }
 
 /** 디자인에 있지만 그리지 않는 로고 칸(값 없음 또는 맞춤으로 숨김) — 디자인 순서대로. */

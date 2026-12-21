@@ -14,7 +14,7 @@ import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import { isImeKeyEvent } from '@astryxdesign/core/utils';
 import { useState, type KeyboardEvent } from 'react';
 import { ActionButton } from '@/components/ActionButton';
-import type { FrameLayout, Rect } from '@/lib/layout';
+import { logoHitRect, type FrameLayout, type Rect } from '@/lib/layout';
 import type { FrameSlots, LogoKey, LogoOverride, SlotOverrides, TextSlot } from '@/lib/slots';
 import { fieldLabel, lineLabel, resolveStripDesign } from '@/lib/strip-design';
 
@@ -98,7 +98,7 @@ export function StripEditor({ layout, slots, overrides, hasCameraLogo, hasFilmLo
   // 히트 영역은 맞춤 결과 기준 — 맞춤으로 숨겨진 줄·로고도 원래 자리(로고는 빈 곳)에 남겨 고칠 수 있게 한다
   return <>
     {textSlots.map((slot) => editor(slot, layout.hits[slot]))}
-    {layout.regions.logos.map((region) => editor(region.key, region.rect))}
+    {layout.regions.logos.map((region) => editor(region.key, logoHitRect(layout, region)))}
     {layout.logoFallbacks.length > 0 && <HStack className="strip-logo-fallbacks" gap={1}>{layout.logoFallbacks.map((key) => editor(key, null))}</HStack>}
   </>;
 }
