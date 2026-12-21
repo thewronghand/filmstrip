@@ -181,6 +181,9 @@ describe('first screen initial data (server)', () => {
     mocks.getAuthorizedUser.mockResolvedValue({ status: 401 });
     expect(await loadHomeInitial({ slug: null, isHome: true }, null)).toEqual({ mode: 'guest', page: { slug: null, isHome: true }, authMessage: '', viewer: null, album: { items: [], urls: {} } });
     expect(mocks.rpc).not.toHaveBeenCalled();
+    // 홈 프로필 조회가 실패했으면 빈 앨범이 아니라 null(화면이 오류를 보인다)
+    expect(await loadHomeInitial({ slug: null, isHome: true, unavailable: true }, null)).toMatchObject({ mode: 'guest', album: null });
+    expect(mocks.rpc).not.toHaveBeenCalled();
   });
 
   it('decides page ownership by slug or by the home flag on `/`', () => {

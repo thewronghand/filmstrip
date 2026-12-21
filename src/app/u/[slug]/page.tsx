@@ -20,5 +20,6 @@ export default async function ProfileAlbum({ params, searchParams }: { params: P
   if (profile.value.isHome) redirect('/');
   const authError = typeof query.auth_error === 'string' ? query.auth_error : null;
   const initial = await loadHomeInitial({ slug: profile.value.slug, isHome: false }, authError);
-  return <HomeClient initial={initial} initialView={parseAlbumViewMode(cookieStore.get(ALBUM_VIEW_COOKIE)?.value)} coverAssets={{}} />;
+  // 클라이언트 이동으로 다른 사람 페이지에 와도 화면 상태가 이어지지 않게 slug로 새로 만든다
+  return <HomeClient key={profile.value.slug} initial={initial} initialView={parseAlbumViewMode(cookieStore.get(ALBUM_VIEW_COOKIE)?.value)} coverAssets={{}} />;
 }

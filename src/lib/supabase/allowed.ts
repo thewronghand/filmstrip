@@ -6,9 +6,9 @@ interface AllowCandidate {
   app_metadata?: { provider?: unknown } | null;
 }
 
-/** 허용 이메일 목록. ALLOWED_EMAILS(쉼표 구분)가 없으면 예전 ALLOWED_EMAIL 하나를 쓴다(기존 배포 호환). */
+/** 허용 이메일 목록. ALLOWED_EMAILS(쉼표 구분)가 없거나 비었으면 예전 ALLOWED_EMAIL 하나를 쓴다(기존 배포 호환). */
 export function allowedEmails(): string[] {
-  const raw = process.env.ALLOWED_EMAILS ?? process.env.ALLOWED_EMAIL ?? '';
+  const raw = process.env.ALLOWED_EMAILS?.trim() || process.env.ALLOWED_EMAIL || '';
   return raw.split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
 }
 

@@ -99,11 +99,19 @@ describe('guest album', () => {
     expect(container.textContent).toContain('로그아웃');
   });
 
-  it('fetches nothing when there is no profile for the page', async () => {
+  it('fetches nothing and shows an empty album when the home profile is not registered', async () => {
     respond([photo(1)]);
-    await render({ slug: null });
+    await render({ slug: null, initial: { items: [], urls: {} } });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(container.textContent).toContain('공개된 사진이 없습니다.');
+  });
+
+  it('shows the load error instead of an empty album when the home profile lookup failed', async () => {
+    respond([photo(1)]);
+    await render({ slug: null, initial: null });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('앨범을 불러오지 못했습니다.');
+    expect(container.textContent).not.toContain('공개된 사진이 없습니다.');
   });
 });
 

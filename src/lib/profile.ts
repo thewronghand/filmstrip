@@ -10,6 +10,13 @@ export function profilePath(profile: { slug: string; isHome: boolean }): string 
   return profile.isHome ? '/' : `/u/${profile.slug}`;
 }
 
+/**
+ * 로그인을 시작한 페이지를 OAuth 왕복 동안 담아 두는 쿠키(10분). redirectTo에 쿼리로 싣지 않는 이유:
+ * Supabase 리다이렉트 허용 목록이 쿼리 붙은 주소와 안 맞으면 로그인 자체가 깨진다. 값은 `/`·`/u/<slug>`뿐이라 인코딩하지 않는다.
+ */
+export const LOGIN_NEXT_COOKIE = 'filmstrip_next';
+export const LOGIN_NEXT_MAX_AGE = 600;
+
 /** 로그인 뒤 돌아갈 주소. `/` 또는 `/u/<slug>`만 받고, 그 밖(다른 사이트·`//`·역슬래시·쿼리 등)은 `/`로. */
 export function safeNextPath(value: string | null | undefined): string {
   if (value === '/') return value;

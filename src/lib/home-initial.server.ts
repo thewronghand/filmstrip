@@ -60,8 +60,8 @@ async function readOwnProfile(userId: string): Promise<OwnProfile | null> {
  * 페이지 주인이 로그인했을 때만 관리 화면이고, 그 밖(비로그인·허용 안 된 계정·다른 허용 계정)은 그 주인의 공개 사진 게스트 화면이다.
  */
 export async function loadHomeInitial(page: AlbumPageInfo, authError: string | null, albumTimeoutMs = INITIAL_ALBUM_TIMEOUT_MS): Promise<HomeInitial> {
-  // 홈 프로필이 없으면 받을 공개 사진도 없다
-  const guestAlbum = async (): Promise<GuestInitialAlbum | null> => page.slug === null ? { items: [], urls: {} } : withTimeout(loadGuestAlbum(page.slug), albumTimeoutMs);
+  // 홈 프로필이 없으면 받을 공개 사진도 없다(빈 앨범). 조회 자체가 실패했으면 null — 화면이 불러오기 오류를 보인다
+  const guestAlbum = async (): Promise<GuestInitialAlbum | null> => page.slug === null ? (page.unavailable ? null : { items: [], urls: {} }) : withTimeout(loadGuestAlbum(page.slug), albumTimeoutMs);
   let auth: Awaited<ReturnType<typeof getAuthorizedUser>>;
   try { auth = await getAuthorizedUser(); } catch {
     return { mode: 'guest', page, authMessage: guestAuthMessage(500, authError), viewer: null, album: await guestAlbum() };

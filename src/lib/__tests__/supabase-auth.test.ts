@@ -57,6 +57,10 @@ describe('server authorization', () => {
     // ALLOWED_EMAILS가 있으면 예전 ALLOWED_EMAIL은 보지 않는다
     mocks.getUser.mockResolvedValue({ data: { user: { id: 'o', email: 'owner@example.com', ...confirmed } }, error: null });
     expect(await getAuthorizedUser()).toEqual({ status: 403 });
+    // 비어 있거나 공백뿐인 ALLOWED_EMAILS는 없는 것과 같다(예전 ALLOWED_EMAIL로)
+    vi.stubEnv('ALLOWED_EMAILS', '  ');
+    expect(await getAuthorizedUser()).toMatchObject({ status: 200 });
+    vi.stubEnv('ALLOWED_EMAILS', ' a@example.com ,B@Example.com,, ');
     // 목록에 있어도 Google 확인 로그인이 아니면 막는다
     mocks.getUser.mockResolvedValue({ data: { user: { id: 'a', email: 'a@example.com', email_confirmed_at: '2026-12-21T00:00:00Z', app_metadata: { provider: 'email' } } }, error: null });
     expect(await getAuthorizedUser()).toEqual({ status: 403 });

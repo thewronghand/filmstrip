@@ -24,6 +24,17 @@ grant select on table public.profiles to authenticated;
 drop policy if exists profiles_select on public.profiles;
 create policy profiles_select on public.profiles for select to authenticated using (user_id = (select auth.uid()));
 
+-- 객체 키는 자기 user_id 폴더 안만 가리키게 한다. 다른 허용 계정이 남의 키를 자기 공개 사진 행에 적어
+-- 공개 서명 라우트로 남의 사진을 받아 가는 길을 막는다. NOT VALID 없이 추가해 기존 행이 어기면 마이그레이션 전체가 실패(롤백)한다.
+alter table public.photos drop constraint if exists photos_keys_own_folder;
+alter table public.photos add constraint photos_keys_own_folder check (
+  starts_with(original_key, user_id::text || '/')
+  and starts_with(rendered_key, user_id::text || '/')
+  and starts_with(thumbnail_key, user_id::text || '/')
+);
+alter table public.logos drop constraint if exists logos_key_own_folder;
+alter table public.logos add constraint logos_key_own_folder check (starts_with(storage_key, user_id::text || '/'));
+
 -- 기존 게스트 앨범 소유자를 홈 프로필로 옮긴다.
 insert into public.profiles (user_id, slug, photographer, is_home)
 select o.user_id, 'thewronghand', 'thewronghand', true from public.album_owner o
@@ -52,6 +63,8 @@ language sql stable security definer set search_path = '' as $$
   select p.id, p.updated_at, p.taken_on, p.thumbnail_width, p.thumbnail_height, p.rendered_width, p.rendered_height, p.placeholder, p.glow
   from public.photos p
   where p.is_public and p.user_id = (select pr.user_id from public.profiles pr where pr.slug = p_slug)
+    -- 키가 주인 폴더 밖이면 빼낸다(제약과 이중 방어)
+    and starts_with(p.thumbnail_key, p.user_id::text || '/') and starts_with(p.rendered_key, p.user_id::text || '/')
   order by p.updated_at desc, p.id desc
   limit least(greatest(coalesce(p_limit, 1), 1), 60)
   offset greatest(coalesce(p_offset, 0), 0);
@@ -67,7 +80,9 @@ language sql stable security definer set search_path = '' as $$
   where p_kind in ('thumbnail', 'rendered')
     and coalesce(cardinality(p_ids), 0) between 1 and 100
     and p.id = any (p_ids)
-    and p.is_public and p.user_id = (select pr.user_id from public.profiles pr where pr.slug = p_slug);
+    and p.is_public and p.user_id = (select pr.user_id from public.profiles pr where pr.slug = p_slug)
+    -- 돌려줄 키가 주인 폴더 밖이면 빼낸다(제약과 이중 방어)
+    and starts_with(case p_kind when 'thumbnail' then p.thumbnail_key else p.rendered_key end, p.user_id::text || '/');
 $$;
 
 -- 페이지 판정용: slug(없으면 홈 프로필)의 slug와 홈 여부만 돌려준다(user_id·이메일·촬영자 없음).

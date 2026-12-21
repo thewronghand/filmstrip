@@ -14,6 +14,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const [params, cookieStore, home] = await Promise.all([searchParams, cookies(), readPublicProfile(null)]);
   const authError = typeof params.auth_error === 'string' ? params.auth_error : null;
   const slug = home.ok && home.value ? home.value.slug : null;
-  const [initial, coverAssets] = await Promise.all([loadHomeInitial({ slug, isHome: true }, authError), signCoverAssets()]);
-  return <HomeClient initial={initial} initialView={parseAlbumViewMode(cookieStore.get(ALBUM_VIEW_COOKIE)?.value)} coverAssets={coverAssets} />;
+  const [initial, coverAssets] = await Promise.all([loadHomeInitial({ slug, isHome: true, unavailable: !home.ok }, authError), signCoverAssets()]);
+  return <HomeClient key={slug ?? 'home'} initial={initial} initialView={parseAlbumViewMode(cookieStore.get(ALBUM_VIEW_COOKIE)?.value)} coverAssets={coverAssets} />;
 }

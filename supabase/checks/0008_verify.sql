@@ -28,6 +28,16 @@ select set_config('verify.expected_page', (
   select least(count(*), 60)::text from public.photos p join public.profiles pr on pr.user_id = p.user_id and pr.is_home
   where p.is_public
 ), false);
+-- (r) 자기 user_id 폴더 밖을 가리키는 키(사진 3칸·로고): 0행이어야 한다(제약이 막는다).
+--     0이 아니면 이 쿼리로 행을 본다:
+--     select 'photo' as kind, id, user_id from public.photos where not (starts_with(original_key, user_id::text || '/') and starts_with(rendered_key, user_id::text || '/') and starts_with(thumbnail_key, user_id::text || '/'))
+--     union all select 'logo', id, user_id from public.logos where not starts_with(storage_key, user_id::text || '/');
+select set_config('verify.r', 'rows=' || (
+  (select count(*) from public.photos p where not (starts_with(p.original_key, p.user_id::text || '/') and starts_with(p.rendered_key, p.user_id::text || '/') and starts_with(p.thumbnail_key, p.user_id::text || '/')))
+  + (select count(*) from public.logos l where not starts_with(l.storage_key, l.user_id::text || '/'))
+), false);
+-- (s) 키 제약 2개가 있는지
+select set_config('verify.s', 'rows=' || (select count(*) from pg_constraint where conname in ('photos_keys_own_folder', 'logos_key_own_folder') and convalidated), false);
 -- (l) album_owner가 지워졌는지
 select set_config('verify.l', case when to_regclass('public.album_owner') is null then 'dropped' else 'exists' end, false);
 
@@ -154,6 +164,12 @@ select '(p) public_profile(null)', current_setting('verify.p', true), current_se
 union all
 select '(q) public_profile 없는 slug', current_setting('verify.q', true), 'rows=0',
        current_setting('verify.q', true) = 'rows=0'
+union all
+select '(r) 주인 폴더 밖 키(postgres)', current_setting('verify.r', true), 'rows=0',
+       current_setting('verify.r', true) = 'rows=0'
+union all
+select '(s) 키 제약(검증됨)', current_setting('verify.s', true), 'rows=2',
+       current_setting('verify.s', true) = 'rows=2'
 union all
 select '(l) album_owner 삭제(postgres)', current_setting('verify.l', true), 'dropped',
        current_setting('verify.l', true) = 'dropped';

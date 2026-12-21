@@ -10,6 +10,12 @@ vi.mock('@/lib/supabase/server', () => ({
 import { GET } from '@/app/auth/callback/route';
 import { safeNextPath } from '@/lib/profile';
 
+function withNext(url: string, next: string): NextRequest {
+  const request = new NextRequest(url);
+  request.cookies.set('filmstrip_next', next);
+  return request;
+}
+
 beforeEach(() => {
   vi.stubEnv('ALLOWED_EMAIL', 'owner@example.com');
   mocks.exchange.mockReset().mockResolvedValue({ error: null });
@@ -42,19 +48,25 @@ describe('OAuth callback', () => {
     expect(mocks.getUser).not.toHaveBeenCalled();
   });
 
-  it('returns to the page the login started from, with errors on that page', async () => {
-    const ok = await GET(new NextRequest('http://localhost:3417/auth/callback?code=example&next=%2Fu%2Filuye_at'));
+  it('returns to the page the login started from (cookie), with errors on that page, and clears the cookie', async () => {
+    const ok = await GET(withNext('http://localhost:3417/auth/callback?code=example', '/u/iluye_at'));
     expect(ok.headers.get('location')).toBe('http://localhost:3417/u/iluye_at');
+    const cleared = ok.cookies.get('filmstrip_next');
+    expect(cleared?.value).toBe('');
+    expect(cleared?.maxAge).toBe(0);
     mocks.getUser.mockResolvedValue({ data: { user: { email: 'other@example.com' } }, error: null });
-    const forbidden = await GET(new NextRequest('http://localhost:3417/auth/callback?code=example&next=%2Fu%2Ffriend-a'));
+    const forbidden = await GET(withNext('http://localhost:3417/auth/callback?code=example', '/u/friend-a'));
     expect(forbidden.headers.get('location')).toBe('http://localhost:3417/u/friend-a?auth_error=forbidden');
-    const missing = await GET(new NextRequest('http://localhost:3417/auth/callback?next=%2Fu%2Ffriend-a'));
+    const missing = await GET(withNext('http://localhost:3417/auth/callback', '/u/friend-a'));
     expect(missing.headers.get('location')).toBe('http://localhost:3417/u/friend-a?auth_error=login');
+    expect(missing.cookies.get('filmstrip_next')?.maxAge).toBe(0);
   });
 
-  it('never redirects off the album pages', async () => {
+  it('ignores a next query parameter and never redirects off the album pages', async () => {
+    const query = await GET(new NextRequest('http://localhost:3417/auth/callback?code=example&next=%2Fu%2Filuye_at'));
+    expect(query.headers.get('location')).toBe('http://localhost:3417/');
     for (const next of ['//evil.example', 'https://evil.example/', '/\\evil.example', '/api/storage/delete', '/u/../api', '/u/a.b', '/u/friend/x', '/?x=1', 'u/friend', '']) {
-      const response = await GET(new NextRequest(`http://localhost:3417/auth/callback?code=example&next=${encodeURIComponent(next)}`));
+      const response = await GET(withNext('http://localhost:3417/auth/callback?code=example', next));
       expect(response.headers.get('location')).toBe('http://localhost:3417/');
     }
   });

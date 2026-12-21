@@ -8,7 +8,7 @@ export interface GuestInitialAlbum { items: PublicAlbumItem[]; urls: Record<stri
 export interface OwnerInitialAlbum { items: AlbumItem[]; urls: Record<string, string> }
 
 /** 지금 보는 앨범 페이지. slug는 그 주인의 링크 이름(홈 프로필이 아직 없으면 null — 공개 사진을 받지 않는다), isHome은 `/` 페이지인지. */
-export interface AlbumPageInfo { slug: string | null; isHome: boolean }
+export interface AlbumPageInfo { slug: string | null; isHome: boolean; /** 홈 프로필 조회가 실패함(slug null과 함께) — 빈 앨범 대신 오류를 보인다 */ unavailable?: boolean }
 /** 다른 사람 페이지를 보는 로그인한 허용 계정. myAlbumHref는 자기 앨범 주소(프로필이 없으면 null). */
 export interface AlbumViewer { myAlbumHref: string | null }
 

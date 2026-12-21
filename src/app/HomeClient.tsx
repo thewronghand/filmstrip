@@ -45,6 +45,7 @@ import { loadImage } from '@/lib/download';
 import { preventFileNavigation } from '@/lib/drag';
 import { loadFrameFonts } from '@/lib/font';
 import type { HomeInitial, OwnerInitialAlbum } from '@/lib/home-initial';
+import { LOGIN_NEXT_COOKIE, LOGIN_NEXT_MAX_AGE } from '@/lib/profile';
 import { drawFrame, type LogoImages } from '@/lib/frame';
 import { calculateLayout, type FrameLayout } from '@/lib/layout';
 import { loadLogo } from '@/lib/logo';
@@ -558,11 +559,12 @@ export function HomeClient({ initial, initialView, coverAssets }: { initial: Hom
 
   async function signIn() {
     setAuthMessage('');
+    // 로그인 뒤 지금 페이지로 돌아온다(콜백이 이 쿠키를 읽어 `/`·`/u/<slug>`만 받고 지운다)
+    document.cookie = `${LOGIN_NEXT_COOKIE}=${pagePath}; path=/; max-age=${LOGIN_NEXT_MAX_AGE}; samesite=lax${window.location.protocol === 'https:' ? '; secure' : ''}`;
     try {
       const { error } = await createClient().auth.signInWithOAuth({
         provider: 'google',
-        // 로그인 뒤 지금 페이지로 돌아온다(콜백이 `/`·`/u/<slug>`만 받는다)
-        options: { redirectTo: `${window.location.origin}/auth/callback?${new URLSearchParams({ next: pagePath })}` },
+        options: { redirectTo: `${window.location.origin}/auth/callback` },
       });
       if (error) setAuthMessage('로그인하지 못했습니다. 다시 시도해 주세요.');
     } catch { setAuthMessage('로그인하지 못했습니다. 다시 시도해 주세요.'); }

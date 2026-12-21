@@ -82,17 +82,15 @@ function GuestDetail({ slug, item, onClose }: { slug: string; item: PublicAlbumI
   </Dialog>;
 }
 
-const EMPTY_ALBUM: GuestInitialAlbum = { items: [], urls: {} };
-
-export function GuestAlbum({ slug, homeHref = '/', onSignIn, viewer = null, onSignOut, authMessage, initial: initialProp = null }: Props) {
-  // 홈 프로필이 없으면 빈 앨범으로 시작하고 아무것도 받지 않는다
-  const initial = slug === null ? initialProp ?? EMPTY_ALBUM : initialProp;
+export function GuestAlbum({ slug, homeHref = '/', onSignIn, viewer = null, onSignOut, authMessage, initial = null }: Props) {
+  // slug가 없으면 아무것도 받지 않는다: 첫 페이지(빈 앨범)가 있으면 홈 프로필 미등록, 없으면 프로필 조회 실패라 오류를 보인다
+  const unavailable = slug === null && !initial;
   const [pages, setPages] = useState<PublicAlbumItem[][]>(() => initial?.items.length ? [initial.items] : []);
-  const [loading, setLoading] = useState(!initial);
+  const [loading, setLoading] = useState(!initial && !unavailable);
   const [moreLoading, setMoreLoading] = useState(false);
   const [hasMore, setHasMore] = useState(initial ? initial.items.length === PUBLIC_ALBUM_PAGE_SIZE : false);
   const [offset, setOffset] = useState(initial?.items.length ?? 0);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(unavailable ? '앨범을 불러오지 못했습니다.' : '');
   const [urls, setUrls] = useState<Record<string, string>>(() => ({ ...initial?.urls }));
   const [detailId, setDetailId] = useState<string | null>(null);
   const mounted = useRef(true);
