@@ -19,10 +19,17 @@ describe('public album validation', () => {
   });
 
   it('allows only thumbnail and rendered kinds', () => {
-    expect(parsePublicImageRequest({ ids: [id(1)], kind: 'thumbnail' })).toEqual({ ids: [id(1)], kind: 'thumbnail' });
-    expect(parsePublicImageRequest({ ids: [id(1)], kind: 'rendered' })).toEqual({ ids: [id(1)], kind: 'rendered' });
-    for (const kind of ['original', 'logo', '', undefined]) expect(parsePublicImageRequest({ ids: [id(1)], kind })).toBeNull();
+    expect(parsePublicImageRequest({ slug: 'home', ids: [id(1)], kind: 'thumbnail' })).toEqual({ slug: 'home', ids: [id(1)], kind: 'thumbnail' });
+    expect(parsePublicImageRequest({ slug: 'home', ids: [id(1)], kind: 'rendered' })).toEqual({ slug: 'home', ids: [id(1)], kind: 'rendered' });
+    for (const kind of ['original', 'logo', '', undefined]) expect(parsePublicImageRequest({ slug: 'home', ids: [id(1)], kind })).toBeNull();
     expect(parsePublicImageRequest([id(1)])).toBeNull();
+  });
+
+  it('requires a well-formed slug', () => {
+    expect(parsePublicImageRequest({ slug: 'iluye_at', ids: [id(1)], kind: 'thumbnail' })).toMatchObject({ slug: 'iluye_at' });
+    for (const slug of [undefined, '', 'a', 'Home', 'a.b', '-ab', '_ab', '../x', 'a/b', 'a'.repeat(31), 1]) {
+      expect(parsePublicImageRequest({ slug, ids: [id(1)], kind: 'thumbnail' })).toBeNull();
+    }
   });
 
   it('signs only upload-shaped keys of the requested kind', () => {

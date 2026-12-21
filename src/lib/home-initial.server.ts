@@ -1,7 +1,8 @@
 import 'server-only';
 import type { AlbumItem } from '@/lib/album-gallery';
 import { queryAlbumPageForRequest } from '@/lib/album-query';
-import { guestAuthMessage, type GuestInitialAlbum, type HomeInitial, type OwnerInitialAlbum } from '@/lib/home-initial';
+import { guestAuthMessage, ownsAlbumPage, type AlbumPageInfo, type GuestInitialAlbum, type HomeInitial, type OwnProfile, type OwnerInitialAlbum } from '@/lib/home-initial';
+import { isProfileSlug, profilePath } from '@/lib/profile';
 import { readPublicAlbumPage, signPublicImageUrls } from '@/lib/public-album.server';
 import { ownsStorageKey } from '@/lib/r2-validation';
 import { signDownloadUrls } from '@/lib/storage-sign.server';
@@ -23,13 +24,13 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T | null> {
   try { return await Promise.race([work, timeout]); } finally { clearTimeout(timer); }
 }
 
-async function loadGuestAlbum(): Promise<GuestInitialAlbum | null> {
-  const page = await readPublicAlbumPage(0);
+async function loadGuestAlbum(slug: string): Promise<GuestInitialAlbum | null> {
+  const page = await readPublicAlbumPage(slug, 0);
   if (!page.ok) return null;
   const items = page.value;
   if (!items.length) return { items, urls: {} };
   // 공개 라우트와 같은 함수·같은 만료. 실패하면 서명 없이 넘기고 브라우저가 /api/public/image-urls로 받는다.
-  const signed = await signPublicImageUrls([...new Set(items.map((item) => item.id.toLowerCase()))], 'thumbnail');
+  const signed = await signPublicImageUrls(slug, [...new Set(items.map((item) => item.id.toLowerCase()))], 'thumbnail');
   return { items, urls: signed.ok ? Object.fromEntries(signed.value.map((entry) => [entry.id, entry.url])) : {} };
 }
 
@@ -43,12 +44,34 @@ async function loadOwnerAlbum(userId: string): Promise<OwnerInitialAlbum | null>
   return { items, urls };
 }
 
-export async function loadHomeInitial(authError: string | null, albumTimeoutMs = INITIAL_ALBUM_TIMEOUT_MS): Promise<HomeInitial> {
-  const guestAlbum = () => withTimeout(loadGuestAlbum(), albumTimeoutMs);
+/** 로그인한 계정의 자기 프로필(RLS: 자기 행만). 없거나 읽지 못하면 null — 그때는 게스트 화면이다. */
+async function readOwnProfile(userId: string): Promise<OwnProfile | null> {
+  try {
+    const { data, error } = await (await createClient()).from('profiles').select('slug, photographer, is_home').eq('user_id', userId).maybeSingle();
+    if (error || !data) return null;
+    const row = data as { slug?: unknown; photographer?: unknown; is_home?: unknown };
+    if (!isProfileSlug(row.slug)) return null;
+    return { slug: row.slug, photographer: typeof row.photographer === 'string' ? row.photographer : '', isHome: row.is_home === true };
+  } catch { return null; }
+}
+
+/**
+ * page: 이 페이지의 주인(`/`는 홈 프로필, slug가 null이면 홈 프로필이 아직 없음).
+ * 페이지 주인이 로그인했을 때만 관리 화면이고, 그 밖(비로그인·허용 안 된 계정·다른 허용 계정)은 그 주인의 공개 사진 게스트 화면이다.
+ */
+export async function loadHomeInitial(page: AlbumPageInfo, authError: string | null, albumTimeoutMs = INITIAL_ALBUM_TIMEOUT_MS): Promise<HomeInitial> {
+  // 홈 프로필이 없으면 받을 공개 사진도 없다
+  const guestAlbum = async (): Promise<GuestInitialAlbum | null> => page.slug === null ? { items: [], urls: {} } : withTimeout(loadGuestAlbum(page.slug), albumTimeoutMs);
   let auth: Awaited<ReturnType<typeof getAuthorizedUser>>;
   try { auth = await getAuthorizedUser(); } catch {
-    return { mode: 'guest', authMessage: guestAuthMessage(500, authError), album: await guestAlbum() };
+    return { mode: 'guest', page, authMessage: guestAuthMessage(500, authError), viewer: null, album: await guestAlbum() };
   }
-  if (auth.status === 200) return { mode: 'owner', album: await withTimeout(loadOwnerAlbum(auth.user.id), albumTimeoutMs) };
-  return { mode: 'guest', authMessage: guestAuthMessage(auth.status, authError), album: await guestAlbum() };
+  if (auth.status === 200) {
+    const own = await readOwnProfile(auth.user.id);
+    if (own && ownsAlbumPage(own, page)) {
+      return { mode: 'owner', page: { slug: own.slug, isHome: page.isHome }, photographer: own.photographer, album: await withTimeout(loadOwnerAlbum(auth.user.id), albumTimeoutMs) };
+    }
+    return { mode: 'guest', page, authMessage: '', viewer: { myAlbumHref: own ? profilePath(own) : null }, album: await guestAlbum() };
+  }
+  return { mode: 'guest', page, authMessage: guestAuthMessage(auth.status, authError), viewer: null, album: await guestAlbum() };
 }

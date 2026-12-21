@@ -17,7 +17,7 @@ const guestPhoto = (n: number): PublicAlbumItem => ({
   thumbnail_width: 300, thumbnail_height: 200, rendered_width: 3000, rendered_height: 2000, placeholder: null, glow: n === 1 ? fixtureGlow : null,
 });
 export const guestInitial = { items: [guestPhoto(1), guestPhoto(2)], urls: Object.fromEntries([1, 2].map((n) => [guestPhoto(n).id, `https://storage.test/${guestPhoto(n).id}`])) };
-export function guestElement() { return <GuestAlbum onSignIn={() => {}} authMessage="" initial={guestInitial} />; }
+export function guestElement() { return <GuestAlbum slug="home" onSignIn={() => {}} authMessage="" initial={guestInitial} />; }
 
 // 저장 시각은 UTC 20시(한국 시간 다음 날) — 서버·브라우저 시간대가 달라도 같은 날짜가 나와야 한다
 const ownerItem = (n: number): AlbumItem => ({ id: `photo-${n}`, updated_at: '2026-11-23T20:00:00Z', original_key: `u/original/${n}.jpg`, rendered_key: `u/rendered/${n}.jpg`, thumbnail_key: `u/thumbnail/${n}.jpg`, thumbnail_width: 300 + n, thumbnail_height: 200, original_filename: `${n}.jpg`, placeholder: null, is_public: true, glow: n === 1 ? fixtureGlow : null });

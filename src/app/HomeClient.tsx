@@ -120,7 +120,7 @@ function FramePreview({ image, transform, canvasRef, slots, logos, overrides, ha
   </VStack>;
 }
 
-function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => void; initialAlbum: OwnerInitialAlbum | null; initialView: AlbumViewMode }) {
+function Editor({ onSignOut, initialAlbum, initialView, defaultPhotographer, homeHref }: { onSignOut: () => void; initialAlbum: OwnerInitialAlbum | null; initialView: AlbumViewMode; defaultPhotographer: string; homeHref: string }) {
   const [presets, setPresets] = useState<PresetData>(emptyPresets);
   const [failedLogoIds, setFailedLogoIds] = useState<string[]>([]);
   const [presetsLoading, setPresetsLoading] = useState(true);
@@ -134,7 +134,7 @@ function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => voi
   const [iso, setIso] = useState('');
   const [aperture, setAperture] = useState('');
   const [shutter, setShutter] = useState('');
-  const [photographer, setPhotographer] = useState('thewronghand');
+  const [photographer, setPhotographer] = useState(defaultPhotographer);
   const [overrides, setOverrides] = useState<SlotOverrides>({});
   const [photos, setPhotos] = useState<EditorPhoto[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -295,12 +295,12 @@ function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => voi
     photoSequence.current += 1;
     photo?.image.removeAttribute('src'); replacePhotos([]); setPhotoLoading(false); savedSnapshot.current = null; batchSaved.current.clear();
     setDate(null); setCameraId('none'); setFilmId('none'); setIso(''); setAperture(''); setShutter('');
-    setPhotographer('thewronghand'); setOverrides({}); setLoadedLogos(new Map()); setDragging(false); setMessage('');
+    setPhotographer(defaultPhotographer); setOverrides({}); setLoadedLogos(new Map()); setDragging(false); setMessage('');
     setSaveOpen(false); setSavePreview(null); setAlbumPlaceholder(null); setPresetsOpen(false);
   }
   function openNewEditor() {
     resetEditor();
-    const defaults: AlbumInputs = { date: localToday(), cameraId: 'none', filmId: 'none', iso: '', aperture: '', shutter: '', photographer: 'thewronghand', overrides: {} };
+    const defaults: AlbumInputs = { date: localToday(), cameraId: 'none', filmId: 'none', iso: '', aperture: '', shutter: '', photographer: defaultPhotographer, overrides: {} };
     savedSnapshot.current = editorBatchSnapshot([], defaults, deriveSlots(defaults, defaults.overrides));
     setEditorOpen(true);
   }
@@ -460,7 +460,7 @@ function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => voi
   }
 
   return <VStack className="app-shell">
-    <Header onSignOut={onSignOut} onOpenPresets={() => setPresetsOpen(true)} presetsDisabled={albumBusy || albumOpening} />
+    <Header homeHref={homeHref} onSignOut={onSignOut} onOpenPresets={() => setPresetsOpen(true)} presetsDisabled={albumBusy || albumOpening} />
     <VStack as="main" className="workspace">
       <Heading level={1} className="visually-hidden">앨범</Heading>
       <AlbumGrid initialPage={initialAlbum} initialView={initialView} cameras={presets.cameras} films={presets.films} disabled={albumBusy || albumOpening || presetsLoading} createDisabled={albumBusy || albumOpening} changes={albumChanges} onChangeHandled={handleAlbumChange} onCreate={openNewEditor} onOpen={requestOpenAlbum} onDeleted={(id) => { if (photosRef.current.some((item) => item.albumId === id)) { photosRef.current = photosRef.current.map((item) => item.albumId === id ? { ...item, albumId: null, albumPublic: undefined, albumSavedSnapshot: undefined } : item); setPhotos(photosRef.current); savedSnapshot.current = null; } }} />
@@ -515,7 +515,7 @@ function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => voi
       <AlertDialog isOpen={Boolean(pendingOpenId) || pendingClose} onOpenChange={(open) => { if (!open) { setPendingClose(false); decideOpen(false); } }} title={pendingClose ? '편집기 닫기' : '사진 열기'} description="저장하지 않은 편집 내용이 사라집니다." actionLabel={pendingClose ? '닫기' : '열기'} cancelLabel="취소" onAction={() => { if (pendingClose) { setPendingClose(false); closeEditor(); } else decideOpen(true); }} />
     </Dialog>
     {/* 헤더와 편집기 양쪽에서 여는 프리셋 관리 — 편집기 밖에 두어 단독으로도 열린다 */}
-    <PresetsDialog isOpen={presetsOpen} onOpenChange={setPresetsOpen} data={presets} loading={presetsLoading} onDataChange={updatePresets} designs={myDesigns} onDesignsChange={setMyDesigns} onDesignSaved={(saved) => setOverrides((previous) => refreshStripDesign(previous, saved))} />
+    <PresetsDialog isOpen={presetsOpen} onOpenChange={setPresetsOpen} data={presets} loading={presetsLoading} onDataChange={updatePresets} designs={myDesigns} onDesignsChange={setMyDesigns} onDesignSaved={(saved) => setOverrides((previous) => refreshStripDesign(previous, saved))} photographer={defaultPhotographer} />
     {!editorOpen && saveProgress && <div className="album-save-progress" role="status" aria-live="polite"><ProgressBar label={saveProgress.label} value={saveProgress.percent} hasValueLabel={!saveProgress.done && saveProgress.percent !== undefined} isIndeterminate={saveProgress.percent === undefined} variant={saveProgress.done ? 'success' : 'accent'} /></div>}
   </VStack>;
 }
@@ -524,11 +524,16 @@ function Editor({ onSignOut, initialAlbum, initialView }: { onSignOut: () => voi
 export function HomeClient({ initial, initialView, coverAssets }: { initial: HomeInitial; initialView: AlbumViewMode; coverAssets: CoverAssets }) {
   const [authenticated, setAuthenticated] = useState(initial.mode === 'owner');
   const [authMessage, setAuthMessage] = useState(initial.mode === 'guest' ? initial.authMessage : '');
+  // 다른 사람 페이지를 보는 로그인한 허용 계정(로그아웃하면 null)
+  const [viewer, setViewer] = useState(initial.mode === 'guest' ? initial.viewer : null);
+  const { page } = initial;
+  const pagePath = page.isHome || !page.slug ? '/' : `/u/${page.slug}`;
   // 서버가 준 첫 페이지는 처음 그 화면에만 쓴다(로그아웃 뒤 게스트 화면은 지금처럼 API로 받는다)
   const [guestInitial] = useState(initial.mode === 'guest' ? initial.album : null);
   const [ownerInitial] = useState(initial.mode === 'owner' ? initial.album : null);
   const [demo, setDemo] = useState<{ component: ComponentType<{ count: number }>; count: number } | null>(null);
-  const [covers, setCovers] = useState<CoverEntry[]>(COVERS);
+  // 커버는 `/`(홈 프로필)에만 붙는다
+  const [covers, setCovers] = useState<CoverEntry[]>(page.isHome ? COVERS : []);
 
   useEffect(() => {
     if (process.env.NODE_ENV !== 'production') {
@@ -537,16 +542,16 @@ export function HomeClient({ initial, initialView, coverAssets }: { initial: Hom
         void import('@/components/MosaicDemo').then(({ default: component }) => setDemo({ component, count: Math.min(count, 100) }));
       }
       // 커버 화면 틀 확인용 시험 커버(사진 없음)
-      if (new URLSearchParams(window.location.search).has('coverDemo')) void import('@/covers/demo').then(({ DEMO_COVERS }) => setCovers(DEMO_COVERS));
+      if (page.isHome && new URLSearchParams(window.location.search).has('coverDemo')) void import('@/covers/demo').then(({ DEMO_COVERS }) => setCovers(DEMO_COVERS));
     }
-  }, []);
+  }, [page.isHome]);
 
   useEffect(() => {
     // 새로고침 때 같은 오류가 다시 뜨지 않도록 서버가 읽은 auth_error를 주소에서 지운다
     const url = new URL(window.location.href);
     if (url.searchParams.has('auth_error')) { url.searchParams.delete('auth_error'); window.history.replaceState(null, '', url); }
     const { data: { subscription } } = createClient().auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') { abortPendingUploads(); clearLogoCache(); setAuthenticated(false); }
+      if (event === 'SIGNED_OUT') { abortPendingUploads(); clearLogoCache(); setAuthenticated(false); setViewer(null); }
     });
     return () => { subscription.unsubscribe(); };
   }, []);
@@ -556,7 +561,8 @@ export function HomeClient({ initial, initialView, coverAssets }: { initial: Hom
     try {
       const { error } = await createClient().auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: `${window.location.origin}/auth/callback` },
+        // 로그인 뒤 지금 페이지로 돌아온다(콜백이 `/`·`/u/<slug>`만 받는다)
+        options: { redirectTo: `${window.location.origin}/auth/callback?${new URLSearchParams({ next: pagePath })}` },
       });
       if (error) setAuthMessage('로그인하지 못했습니다. 다시 시도해 주세요.');
     } catch { setAuthMessage('로그인하지 못했습니다. 다시 시도해 주세요.'); }
@@ -568,9 +574,9 @@ export function HomeClient({ initial, initialView, coverAssets }: { initial: Hom
     {covers.length > 0 && <CoverLanding covers={covers} assets={coverAssets} />}
     <div id="album">
       {authenticated
-        ? <Editor initialAlbum={ownerInitial} initialView={initialView} onSignOut={() => { clearLogoCache(); setAuthenticated(false); setAuthMessage(''); }} />
-        // 비로그인(또는 허용되지 않은 계정)은 공개 사진만 보는 게스트 앨범
-        : <GuestAlbum onSignIn={signIn} authMessage={authMessage} initial={guestInitial} />}
+        ? <Editor initialAlbum={ownerInitial} initialView={initialView} defaultPhotographer={initial.mode === 'owner' ? initial.photographer : ''} homeHref={pagePath} onSignOut={() => { clearLogoCache(); setAuthenticated(false); setAuthMessage(''); }} />
+        // 비로그인·허용되지 않은 계정·다른 허용 계정은 이 페이지 주인의 공개 사진만 보는 게스트 앨범
+        : <GuestAlbum slug={page.slug} homeHref={pagePath} onSignIn={signIn} viewer={viewer} onSignOut={() => setViewer(null)} authMessage={authMessage} initial={guestInitial} />}
     </div>
   </>;
 }

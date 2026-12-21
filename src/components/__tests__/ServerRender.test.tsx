@@ -8,6 +8,9 @@ import { HomeClient } from '@/app/HomeClient';
 import { Providers } from '@/app/providers';
 import { guestElement, guestInitial, ownerElement, ownerInitial } from '@/components/__tests__/server-render-fixtures';
 
+const home = { slug: 'home', isHome: true };
+const friend = { slug: 'friend_a', isHome: false };
+
 describe('first HTML rendered without a browser', () => {
   it('runs without browser globals', () => {
     expect(typeof window).toBe('undefined');
@@ -47,10 +50,10 @@ describe('first HTML rendered without a browser', () => {
 
   // page.tsx가 실제로 넘기는 진입 컴포넌트 전체(편집기·대화상자 포함)가 브라우저 전역 없이 렌더되는지
   it.each([
-    ['owner grid with the first page', { mode: 'owner', album: ownerInitial }, 'grid'],
-    ['owner list without a first page (server fallback)', { mode: 'owner', album: null }, 'list'],
-    ['guest with the first page and an auth message', { mode: 'guest', authMessage: '허용되지 않은 계정입니다.', album: guestInitial }, 'grid'],
-    ['guest without a first page (server fallback)', { mode: 'guest', authMessage: '', album: null }, 'grid'],
+    ['owner grid with the first page', { mode: 'owner', page: home, photographer: 'me', album: ownerInitial }, 'grid'],
+    ['owner list without a first page (server fallback)', { mode: 'owner', page: home, photographer: '', album: null }, 'list'],
+    ['guest with the first page and an auth message', { mode: 'guest', page: home, authMessage: '허용되지 않은 계정입니다.', viewer: null, album: guestInitial }, 'grid'],
+    ['guest without a first page (server fallback)', { mode: 'guest', page: home, authMessage: '', viewer: null, album: null }, 'grid'],
   ] as const)('renders HomeClient for %s without throwing', (_label, initial, view) => {
     const html = renderToString(<Providers><HomeClient initial={initial} initialView={view} coverAssets={{}} /></Providers>);
     expect(html).toContain('class="site-header"');
@@ -61,6 +64,20 @@ describe('first HTML rendered without a browser', () => {
     // 커버가 등록돼 있으면 서버 HTML에 커버 화면이 먼저 그려진다(로고 서명이 없으면 글자로)
     expect(html).toContain('class="cover-landing"');
     expect(html).toContain('MINOLTA');
+  });
+
+  // 사람별 페이지(/u/<slug>)는 커버 없이 바로 격자, 로고는 그 페이지를 가리킨다
+  it.each([
+    ['owner', { mode: 'owner', page: friend, photographer: 'friend', album: ownerInitial }],
+    ['guest', { mode: 'guest', page: friend, authMessage: '', viewer: null, album: guestInitial }],
+    ['another logged-in account', { mode: 'guest', page: friend, authMessage: '', viewer: { myAlbumHref: '/' }, album: guestInitial }],
+  ] as const)('renders a profile page for %s without the cover', (label, initial) => {
+    const html = renderToString(<Providers><HomeClient initial={initial} initialView="grid" coverAssets={{}} /></Providers>);
+    expect(html).not.toContain('class="cover-landing"');
+    expect(html).toContain('href="/u/friend_a"');
+    expect(html).toContain('class="collage-grid"');
+    if (label === 'another logged-in account') { expect(html).toContain('내 앨범'); expect(html).toContain('로그아웃'); }
+    else expect(html).not.toContain('내 앨범');
   });
 });
 
