@@ -113,6 +113,23 @@ describe('frame renderer', () => {
     expect(layout.dividers).toHaveLength(2);
     for (const x of layout.dividers) expect(context.getImageData(Math.round(x), centerY, 1, 1).data[0]).toBeLessThan(255);
   });
+  it('shows camera and film logos together on a wide photo and drops the film logo first on a narrow one', async () => {
+    const swatch = createCanvas(8, 8) as unknown as HTMLCanvasElement;
+    const logos = new Map([['camera-logo', swatch], ['film-logo', swatch]]);
+    const slots = deriveSlots({ date: '2026-11-16', iso: '400', aperture: '', shutter: '', photographer: 'thewronghand', camera: { id: 'c', brand: 'Kyocera', model: 'Samurai', lens: '25-75mm F3.5-4.3', logoId: 'camera-logo' }, film: { id: 'f', brand: 'Kodak', name: 'Portra 400', iso: 400, logoId: 'film-logo' } }, { design: BUILTIN_STRIP_DESIGNS['dual-logo'] });
+    const render = async (width: number, height: number) => {
+      const image = await loadImage(createCanvas(width, height).toBuffer('image/png'));
+      const output = createCanvas(width, height + calculateLayout(width, height).stripHeight);
+      return drawFrame(output.getContext('2d') as unknown as CanvasRenderingContext2D, image as unknown as HTMLImageElement, slots, logos, 1);
+    };
+    const wide = await render(1500, 1000);
+    expect(wide.regions.logos.filter((logo) => !logo.empty)).toHaveLength(2);
+    expect(wide.hidden).toEqual([]);
+    const narrow = await render(1000, 1500);
+    // 렌즈 다음으로 필름 로고(우선순위 3)가 빠지고 카메라 로고는 남는다
+    expect(narrow.hidden).toEqual([{ kind: 'field', slot: 'bottomRight', field: 'lens' }, { kind: 'logo', key: 'logo2' }]);
+    expect(narrow.regions.logos.filter((logo) => !logo.empty).map((logo) => logo.key)).toEqual(['logo']);
+  }, 30000);
   it('hides the same elements in the preview scale and at any resolution of the same aspect ratio', async () => {
     const slots = deriveSlots({ date: '2026-11-16', iso: '400', aperture: '5.6', shutter: '1/500', photographer: 'thewronghand', camera: { id: 'c', brand: 'Kyocera', model: 'Samurai', lens: '25-75mm F3.5-4.3' }, film: { id: 'f', brand: 'Fujifilm', name: 'Superia X-TRA 400', iso: 400 } });
     const results = [];

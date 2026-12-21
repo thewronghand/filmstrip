@@ -66,8 +66,11 @@ function line(items: [StripField, StripPriority][], separator: StripSeparator = 
 /** 구버전 사진의 slot_overrides.layout 값. 내장 디자인 ID와 같다. */
 export type LegacyLayoutId = 'classic' | 'film' | 'camera' | 'photographer';
 
-/** 코드 내장 디자인(읽기 전용). 칸 내용은 이전 띠 구성 4종과 같다. */
-export const BUILTIN_STRIP_DESIGNS: Record<LegacyLayoutId, StripDesign> = {
+/** 내장 디자인 ID. 구버전 layout 4종 + 그 뒤에 추가한 내장(스냅숏으로만 저장돼 layout 호환 대상이 아니다). */
+export type BuiltinDesignId = LegacyLayoutId | 'dual-logo';
+
+/** 코드 내장 디자인(읽기 전용). 앞 4종은 이전 띠 구성 4종과 칸 내용이 같다. */
+export const BUILTIN_STRIP_DESIGNS: Record<BuiltinDesignId, StripDesign> = {
   classic: {
     id: 'classic', name: '기본',
     lines: {
@@ -107,6 +110,17 @@ export const BUILTIN_STRIP_DESIGNS: Record<LegacyLayoutId, StripDesign> = {
       bottomRight: line([['film', 3], ['iso', 4]]),
     },
     logos: [{ source: 'camera-first', priority: 2 }],
+  },
+  // 기본과 같은 줄에 카메라·필름 로고를 함께. 좁으면 필름 로고가 먼저 빠진다
+  'dual-logo': {
+    id: 'dual-logo', name: '카메라·필름 로고',
+    lines: {
+      topLeft: line([['settings', 1]]),
+      bottomLeft: line([['photographer', 2], ['date', 3]]),
+      topRight: line([['camera', 1]]),
+      bottomRight: line([['lens', 4], ['film', 3]], ' / '),
+    },
+    logos: [{ source: 'camera', priority: 2 }, { source: 'film', priority: 3 }],
   },
 };
 export const BUILTIN_STRIP_DESIGN_LIST: readonly StripDesign[] = Object.values(BUILTIN_STRIP_DESIGNS);
